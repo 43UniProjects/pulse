@@ -4,16 +4,8 @@ import {
   DONATION_STATUS,
   SCREENING_STATUS,
   DonationEntity,
-  ScreeningStatus,
+  ScreeningResults,
 } from '@/types/donation.type';
-
-export interface ScreeningResults {
-  hiv: ScreeningStatus;
-  hepatitisB: ScreeningStatus;
-  hepatitisC: ScreeningStatus;
-  syphilis: ScreeningStatus;
-  hemoglobinLevel?: string;
-}
 
 export interface IDonationDocument
   extends
@@ -40,22 +32,22 @@ const ScreeningResultsSchema = new Schema<ScreeningResults>(
     hiv: {
       type: String,
       enum: SCREENING_STATUS,
-      default: SCREENING_STATUS[0],
+      default: 'pending',
     },
     hepatitisB: {
       type: String,
       enum: SCREENING_STATUS,
-      default: SCREENING_STATUS[0],
+      default: 'pending',
     },
     hepatitisC: {
       type: String,
       enum: SCREENING_STATUS,
-      default: SCREENING_STATUS[0],
+      default: 'pending',
     },
     syphilis: {
       type: String,
       enum: SCREENING_STATUS,
-      default: SCREENING_STATUS[0],
+      default: 'pending',
     },
     hemoglobinLevel: { type: String, trim: true },
   },
@@ -75,7 +67,6 @@ const DonationSchema = new Schema<IDonationDocument>(
       type: Schema.Types.ObjectId,
       ref: 'Donor',
       required: true,
-      index: true,
     },
     hospitalId: {
       type: Schema.Types.ObjectId,
@@ -97,7 +88,7 @@ const DonationSchema = new Schema<IDonationDocument>(
     status: {
       type: String,
       enum: DONATION_STATUS,
-      default: DONATION_STATUS[0],
+      default: 'pending',
       index: true,
     },
     donationDate: { type: Date, required: true, default: Date.now },
@@ -121,8 +112,16 @@ DonationSchema.index(
   {
     unique: true,
     partialFilterExpression: {
-      status: { $in: ['accepted', 'completed'] },
       requestId: { $type: 'objectId' },
+    },
+  },
+);
+DonationSchema.index(
+  { donorId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: 'accepted',
     },
   },
 );

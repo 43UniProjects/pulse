@@ -14,11 +14,16 @@ import { sendDonationThankYouEmail } from '@/lib/mail';
 import { SCREENING_STATUS } from '@/types/donation.type';
 import {
   BLOOD_COMPATIBILITY,
+  calculateDistanceKm,
+  getCooldownCutoffDate,
   isDonorPastCooldown,
+  normalizeGeoCoordinates,
 } from '@/lib/matching/blood-compatibility';
 import { type BloodGroup } from '@/types/common.type';
 
 const MAX_DONATION_ID_ATTEMPTS = 5;
+
+const idParamSchema = z.string().trim().min(1).max(64);
 
 export interface ActionResponse<T = unknown> {
   success: boolean;
@@ -45,7 +50,7 @@ export interface CompleteBloodDonationResult {
 }
 
 const bloodIntakeSchema = z.object({
-  units: z.coerce.number().min(1).default(1),
+  units: z.coerce.number().int().min(1).max(5).default(1),
   batchNumber: z
     .string()
     .trim()
@@ -91,6 +96,85 @@ function isDonationIdDuplicateError(error: unknown): boolean {
 }
 
 /**
+ * Atomically releases 1 reserved unit from `committedUnits` (clamped at >= 0)
+ * and reopens an `'accepted'` request back to `'pending'` if remaining committed
+ * units are now below the requested quantity.
+ */
+async function releaseRequestCommitment(
+  requestId: mongoose.Types.ObjectId,
+): Promise<void> {
+  await DonationRequest.updateOne(
+    {
+      _id: requestId,
+      status: { $nin: ['completed', 'declined'] },
+      committedUnits: { $gt: 0 },
+    },
+    { $inc: { committedUnits: -1 } },
+  );
+
+  await DonationRequest.updateOne(
+    {
+      _id: requestId,
+      status: 'accepted',
+      $expr: { $lt: [{ $ifNull: ['$committedUnits', 0] }, '$quantity'] },
+    },
+    { $set: { status: 'pending' } },
+  );
+}
+
+function isDonorAuthorizedForRequest(
+  donorId: string,
+  donor: {
+    bloodGroup?: string | null;
+    isAvailable: boolean;
+    isEligible: boolean;
+    lastDonationDate?: Date | string | null;
+    radiusPreferenceKm?: number | null;
+    location?: { coordinates?: number[] } | null;
+  },
+  request: {
+    bloodGroup: string;
+    radiusKm?: number | null;
+    location?: { coordinates?: number[] } | null;
+    notifiedDonors?: Array<{ toString(): string }> | null;
+  },
+): boolean {
+  const wasNotified = (request.notifiedDonors ?? []).some(
+    (id) => id.toString() === donorId,
+  );
+  if (wasNotified) {
+    return true;
+  }
+
+  if (!donor.isAvailable || !donor.isEligible) {
+    return false;
+  }
+
+  if (!isDonorPastCooldown(donor.lastDonationDate)) {
+    return false;
+  }
+
+  const compatibleDonorGroups =
+    BLOOD_COMPATIBILITY[request.bloodGroup as BloodGroup] ?? [];
+  if (
+    !donor.bloodGroup ||
+    !compatibleDonorGroups.includes(donor.bloodGroup as BloodGroup)
+  ) {
+    return false;
+  }
+
+  const donorCoords = normalizeGeoCoordinates(donor.location?.coordinates);
+  const requestCoords = normalizeGeoCoordinates(request.location?.coordinates);
+  const distanceKm = calculateDistanceKm(donorCoords, requestCoords);
+  const maxAllowedRadius = Math.min(
+    request.radiusKm ?? 10,
+    donor.radiusPreferenceKm ?? 10,
+  );
+
+  return distanceKm <= maxAllowedRadius;
+}
+
+/**
  * Atomically accepts an emergency blood request for an active donor.
  * Guards capacity with an atomic `$inc` on `committedUnits` and enforces one open
  * commitment at a time without mutating `Donor.isAvailable`.
@@ -101,13 +185,25 @@ export async function acceptDonationRequest(
   const session = await validateRoleAccess('donor');
 
   try {
+    const parsedId = idParamSchema.safeParse(requestId);
+    if (!parsedId.success) {
+      return {
+        success: false,
+        error: 'Invalid emergency blood request identifier.',
+      };
+    }
+    const normalizedRequestId = parsedId.data;
+
     await connectToDatabase();
 
-    const query = mongoose.Types.ObjectId.isValid(requestId)
+    const query = mongoose.Types.ObjectId.isValid(normalizedRequestId)
       ? {
-          $or: [{ _id: new mongoose.Types.ObjectId(requestId) }, { requestId }],
+          $or: [
+            { _id: new mongoose.Types.ObjectId(normalizedRequestId) },
+            { requestId: normalizedRequestId },
+          ],
         }
-      : { requestId };
+      : { requestId: normalizedRequestId };
 
     const request = await DonationRequest.findOne(query).lean();
     if (!request) {
@@ -121,23 +217,58 @@ export async function acceptDonationRequest(
       };
     }
 
+    // Verify posting hospital is verified before allowing acceptance
+    const postingHospital = await Hospital.findById(request.hospitalId)
+      .select('verificationStatus')
+      .lean();
+    if (!postingHospital || postingHospital.verificationStatus !== 'verified') {
+      return {
+        success: false,
+        error: 'This emergency blood request is no longer available.',
+      };
+    }
+
     // 1. Check if the donor already has ANY open accepted emergency commitment
+    // Auto-expire stale accepted commitments whose parent request already closed
     const activeCommitment = await Donation.findOne({
       donorId: session.user.id,
       status: 'accepted',
     })
-      .select('requestId')
+      .select('_id requestId')
       .lean();
 
     if (activeCommitment) {
-      const sameRequest =
-        activeCommitment.requestId?.toString() === request._id.toString();
-      return {
-        success: false,
-        error: sameRequest
-          ? 'You have already accepted and committed to this request.'
-          : 'You already have an active accepted donation commitment. Please complete it before accepting another request.',
-      };
+      let expiredStaleCommitment = false;
+      if (activeCommitment.requestId) {
+        const activeParent = await DonationRequest.findById(
+          activeCommitment.requestId,
+        )
+          .select('status')
+          .lean();
+
+        if (
+          !activeParent ||
+          activeParent.status === 'completed' ||
+          activeParent.status === 'declined'
+        ) {
+          await Donation.updateOne(
+            { _id: activeCommitment._id, status: 'accepted' },
+            { $set: { status: 'expired' } },
+          );
+          expiredStaleCommitment = true;
+        }
+      }
+
+      if (!expiredStaleCommitment) {
+        const sameRequest =
+          activeCommitment.requestId?.toString() === request._id.toString();
+        return {
+          success: false,
+          error: sameRequest
+            ? 'You have already accepted and committed to this request.'
+            : 'You already have an active accepted donation commitment. Please complete it before accepting another request.',
+        };
+      }
     }
 
     // 2. Check if the donor already completed or had a quarantined donation for this request
@@ -154,7 +285,7 @@ export async function acceptDonationRequest(
       };
     }
 
-    // 3. Verify Donor Clinical Eligibility, Medical Cooldown, and Blood Compatibility
+    // 3. Verify Donor Clinical Eligibility, Medical Cooldown, Authorization, and Blood Compatibility
     const donor = await Donor.findById(session.user.id).lean();
     if (!donor) {
       return { success: false, error: 'Donor profile record not found.' };
@@ -176,6 +307,21 @@ export async function acceptDonationRequest(
       };
     }
 
+    // Close cooldown race if another completed/quarantined donation was recorded within 120 days
+    const recentDonationExists = await Donation.exists({
+      donorId: session.user.id,
+      status: { $in: ['completed', 'quarantined'] },
+      donationDate: { $gt: getCooldownCutoffDate() },
+    });
+
+    if (recentDonationExists) {
+      return {
+        success: false,
+        error:
+          'You are currently in the mandatory 120-day recovery period following your last donation.',
+      };
+    }
+
     const requestedBloodGroup = request.bloodGroup as BloodGroup;
     const compatibleDonorGroups =
       BLOOD_COMPATIBILITY[requestedBloodGroup] || [];
@@ -186,6 +332,14 @@ export async function acceptDonationRequest(
       return {
         success: false,
         error: `Your blood group (${donor.bloodGroup || 'Unspecified'}) is clinically incompatible with requested blood group (${request.bloodGroup}).`,
+      };
+    }
+
+    if (!isDonorAuthorizedForRequest(session.user.id, donor, request)) {
+      return {
+        success: false,
+        error:
+          'You are not within the eligible broadcast range or availability status for this request.',
       };
     }
 
@@ -208,7 +362,7 @@ export async function acceptDonationRequest(
       };
     }
 
-    // 5. Create Donation commitment record with collision retry & capacity rollback on failure
+    // 5. Create Donation commitment record with donor's actual bloodGroup & rollback on failure
     let newDonation: { donationId: string } | null = null;
     try {
       for (let attempt = 0; attempt < MAX_DONATION_ID_ATTEMPTS; attempt += 1) {
@@ -219,7 +373,7 @@ export async function acceptDonationRequest(
             requestId: request._id,
             donorId: session.user.id,
             hospitalId: request.hospitalId,
-            bloodGroup: request.bloodGroup,
+            bloodGroup: donor.bloodGroup,
             units: 1,
             status: 'accepted',
             donationDate: new Date(),
@@ -237,11 +391,8 @@ export async function acceptDonationRequest(
         }
       }
     } catch (creationError) {
-      // Roll back reserved capacity if creating Donation failed
-      await DonationRequest.updateOne(
-        { _id: request._id, committedUnits: { $gt: 0 } },
-        { $inc: { committedUnits: -1 } },
-      ).catch((rollbackErr) => {
+      // Roll back reserved capacity & reopen request if needed
+      await releaseRequestCommitment(request._id).catch((rollbackErr) => {
         console.error(
           '[Action: acceptDonationRequest] Capacity rollback failed:',
           rollbackErr,
@@ -258,19 +409,20 @@ export async function acceptDonationRequest(
     }
 
     if (!newDonation) {
-      await DonationRequest.updateOne(
-        { _id: request._id, committedUnits: { $gt: 0 } },
-        { $inc: { committedUnits: -1 } },
-      ).catch(() => {});
-      throw new Error('Failed to generate a unique donation identifier.');
+      await releaseRequestCommitment(request._id).catch(() => {});
+      return {
+        success: false,
+        error: 'Unable to reserve donation slot. Please try again.',
+      };
     }
 
-    // 6. If committed units now satisfy requested quantity, transition request status to 'accepted'
+    // 6. If committed units now satisfy requested quantity, atomically transition status to 'accepted'
     if ((updatedRequest.committedUnits ?? 0) >= updatedRequest.quantity) {
       await DonationRequest.updateOne(
         {
           _id: request._id,
           status: { $in: ['pending', 'in_transit'] },
+          $expr: { $gte: [{ $ifNull: ['$committedUnits', 0] }, '$quantity'] },
         },
         { $set: { status: 'accepted' } },
       );
@@ -278,7 +430,7 @@ export async function acceptDonationRequest(
 
     // Revalidate paths across donor and hospital views
     const reqIdStr = request._id.toString();
-    revalidatePath(`/donor/requests/${requestId}`);
+    revalidatePath(`/donor/requests/${normalizedRequestId}`);
     revalidatePath(`/donor/requests/${reqIdStr}`);
     revalidatePath('/donor/dashboard');
     revalidatePath('/donor/requests');
@@ -295,10 +447,7 @@ export async function acceptDonationRequest(
     console.error('[Action: acceptDonationRequest]', error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'An unexpected error occurred while accepting the request.',
+      error: 'An unexpected error occurred while accepting the request.',
     };
   }
 }
@@ -312,23 +461,46 @@ export async function declineDonationRequest(
   const session = await validateRoleAccess('donor');
 
   try {
+    const parsedId = idParamSchema.safeParse(requestId);
+    if (!parsedId.success) {
+      return {
+        success: false,
+        error: 'Invalid emergency blood request identifier.',
+      };
+    }
+    const normalizedRequestId = parsedId.data;
+
     await connectToDatabase();
 
-    const query = mongoose.Types.ObjectId.isValid(requestId)
+    const query = mongoose.Types.ObjectId.isValid(normalizedRequestId)
       ? {
-          $or: [{ _id: new mongoose.Types.ObjectId(requestId) }, { requestId }],
+          $or: [
+            { _id: new mongoose.Types.ObjectId(normalizedRequestId) },
+            { requestId: normalizedRequestId },
+          ],
         }
-      : { requestId };
+      : { requestId: normalizedRequestId };
 
     const request = await DonationRequest.findOne(query).lean();
     if (!request) {
       return { success: false, error: 'Emergency blood request not found.' };
     }
 
-    if (request.status === 'completed' || request.status === 'declined') {
+    if (request.status !== 'pending') {
       return {
         success: false,
-        error: `Cannot decline a request that is already ${request.status}.`,
+        error: `Cannot decline a request that is currently ${request.status}.`,
+      };
+    }
+
+    const donor = await Donor.findById(session.user.id).lean();
+    if (
+      !donor ||
+      !isDonorAuthorizedForRequest(session.user.id, donor, request)
+    ) {
+      return {
+        success: false,
+        error: 'You are not authorized to respond to this emergency request.',
       };
     }
 
@@ -349,33 +521,53 @@ export async function declineDonationRequest(
     }
 
     // Record 'declined' response for tracking metrics
-    for (let attempt = 0; attempt < MAX_DONATION_ID_ATTEMPTS; attempt += 1) {
-      const donationCode = generateDonationCode();
-      try {
-        await Donation.create({
-          donationId: donationCode,
+    try {
+      for (let attempt = 0; attempt < MAX_DONATION_ID_ATTEMPTS; attempt += 1) {
+        const donationCode = generateDonationCode();
+        try {
+          await Donation.create({
+            donationId: donationCode,
+            requestId: request._id,
+            donorId: session.user.id,
+            hospitalId: request.hospitalId,
+            bloodGroup: donor.bloodGroup || request.bloodGroup,
+            units: 1,
+            status: 'declined',
+            donationDate: new Date(),
+          });
+          break;
+        } catch (createError) {
+          if (
+            isDonationIdDuplicateError(createError) &&
+            attempt < MAX_DONATION_ID_ATTEMPTS - 1
+          ) {
+            continue;
+          }
+          throw createError;
+        }
+      }
+    } catch (createError) {
+      if (isDuplicateKeyError(createError)) {
+        const racedExisting = await Donation.findOne({
           requestId: request._id,
           donorId: session.user.id,
-          hospitalId: request.hospitalId,
-          bloodGroup: request.bloodGroup,
-          units: 1,
-          status: 'declined',
-          donationDate: new Date(),
-        });
-        break;
-      } catch (createError) {
-        if (
-          isDonationIdDuplicateError(createError) &&
-          attempt < MAX_DONATION_ID_ATTEMPTS - 1
-        ) {
-          continue;
+        })
+          .select('status')
+          .lean();
+
+        if (racedExisting?.status === 'accepted') {
+          return {
+            success: false,
+            error: 'You have already accepted this request.',
+          };
         }
-        throw createError;
+        return { success: true };
       }
+      throw createError;
     }
 
     const reqIdStr = request._id.toString();
-    revalidatePath(`/donor/requests/${requestId}`);
+    revalidatePath(`/donor/requests/${normalizedRequestId}`);
     revalidatePath(`/donor/requests/${reqIdStr}`);
     revalidatePath('/donor/dashboard');
     revalidatePath('/donor/requests');
@@ -388,22 +580,20 @@ export async function declineDonationRequest(
     console.error('[Action: declineDonationRequest]', error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'An unexpected error occurred while declining the request.',
+      error: 'An unexpected error occurred while declining the request.',
     };
   }
 }
 
 /**
- * Completes a blood collection intake:
- * 1. Validates viral screenings & barcode.
- * 2. Handles reactive viral screenings by quarantining the unit without counting it toward fulfillment.
- * 3. Calculates 35-day blood shelf-life expiry (CPD-A1 standard) for non-reactive units.
- * 4. Records `lastDonationDate` for 120-day medical cooldown without stripping `Donor.isEligible`.
- * 5. Atomically checks request completion & safely decrements hospital `activeRequestsCount`.
- * 6. Sends automated clinical thank-you email for cleared donations.
+ * Completes a blood collection intake atomically:
+ * 1. Validates donation ID, hospital verification, viral screenings & barcode.
+ * 2. Atomically transitions an `'accepted'`/`'in_transit'` donation owned by the hospital.
+ * 3. Handles reactive viral screenings by quarantining the unit and releasing capacity.
+ * 4. Calculates 35-day blood shelf-life expiry (CPD-A1 standard) for non-reactive units.
+ * 5. Records `lastDonationDate` for 120-day medical cooldown without stripping `Donor.isEligible`.
+ * 6. Atomically completes fulfilled requests, expires sibling `'accepted'` donations, and syncs `Hospital.activeRequestsCount`.
+ * 7. Sends automated clinical thank-you email for cleared donations.
  */
 export async function completeBloodDonation(
   donationId: string,
@@ -412,7 +602,11 @@ export async function completeBloodDonation(
   const session = await validateRoleAccess('hospital');
 
   try {
-    await connectToDatabase();
+    const parsedId = idParamSchema.safeParse(donationId);
+    if (!parsedId.success) {
+      return { success: false, error: 'Invalid donation intake identifier.' };
+    }
+    const normalizedDonationId = parsedId.data;
 
     const validated = bloodIntakeSchema.safeParse(payload);
     if (!validated.success) {
@@ -421,42 +615,7 @@ export async function completeBloodDonation(
       return { success: false, error: firstError };
     }
 
-    const { units, batchNumber, screeningResults, clinicalNotes } =
-      validated.data;
-
-    // Locate donation record
-    const query = mongoose.Types.ObjectId.isValid(donationId)
-      ? {
-          $or: [
-            { _id: new mongoose.Types.ObjectId(donationId) },
-            { donationId },
-          ],
-        }
-      : { donationId };
-
-    const donation = await Donation.findOne(query);
-    if (!donation) {
-      return { success: false, error: 'Donation intake record not found.' };
-    }
-
-    if (
-      donation.status === 'completed' ||
-      donation.status === 'quarantined' ||
-      donation.status === 'declined'
-    ) {
-      return {
-        success: false,
-        error: `This blood donation has already been finalized (status: ${donation.status}).`,
-      };
-    }
-
-    if (donation.hospitalId.toString() !== session.user.id) {
-      return {
-        success: false,
-        error:
-          'Unauthorized: You can only complete blood intakes for your own facility requests.',
-      };
-    }
+    await connectToDatabase();
 
     const hospital = await Hospital.findById(session.user.id)
       .select('verificationStatus name')
@@ -469,6 +628,18 @@ export async function completeBloodDonation(
       };
     }
 
+    const { units, batchNumber, screeningResults, clinicalNotes } =
+      validated.data;
+
+    const query = mongoose.Types.ObjectId.isValid(normalizedDonationId)
+      ? {
+          $or: [
+            { _id: new mongoose.Types.ObjectId(normalizedDonationId) },
+            { donationId: normalizedDonationId },
+          ],
+        }
+      : { donationId: normalizedDonationId };
+
     const now = new Date();
     const isReactiveScreening =
       screeningResults.hiv === 'positive' ||
@@ -476,55 +647,76 @@ export async function completeBloodDonation(
       screeningResults.hepatitisC === 'positive' ||
       screeningResults.syphilis === 'positive';
 
-    if (isReactiveScreening) {
-      // Quarantine reactive unit — do not fulfill request or send standard thank-you email
-      donation.status = 'quarantined';
-      donation.units = units;
-      donation.batchNumber = batchNumber;
-      donation.screeningResults = screeningResults;
-      donation.clinicalNotes = clinicalNotes || '';
-      donation.donationDate = now;
-      await donation.save();
+    // 35 days CPD-A1 whole blood preservation standard
+    const expiryDate = new Date(now.getTime() + 35 * 24 * 60 * 60 * 1000);
+    // 120 days clinical recovery period
+    const nextEligibleDate = new Date(
+      now.getTime() + 120 * 24 * 60 * 60 * 1000,
+    );
 
-      // Still record recovery interval and donation history without clearing Donor.isEligible
-      await Donor.findByIdAndUpdate(donation.donorId, {
-        lastDonationDate: now,
-        $addToSet: { history: donation._id },
-      });
-
-      // Release this unit's committed slot so another donor can fulfill the emergency request
-      if (donation.requestId) {
-        const request = await DonationRequest.findById(
-          donation.requestId,
-        ).lean();
-        if (
-          request &&
-          request.status !== 'completed' &&
-          request.status !== 'declined'
-        ) {
-          const nextCommitted = Math.max(0, (request.committedUnits ?? 1) - 1);
-          const nextStatus =
-            request.status === 'accepted' && nextCommitted < request.quantity
-              ? 'pending'
-              : request.status;
-
-          await DonationRequest.updateOne(
-            {
-              _id: request._id,
-              status: { $nin: ['completed', 'declined'] },
-            },
-            {
-              $set: {
-                committedUnits: nextCommitted,
-                status: nextStatus,
-              },
-            },
-          );
+    const updateSet = isReactiveScreening
+      ? {
+          status: 'quarantined' as const,
+          units,
+          batchNumber,
+          screeningResults,
+          clinicalNotes: clinicalNotes || '',
+          donationDate: now,
         }
+      : {
+          status: 'completed' as const,
+          units,
+          batchNumber,
+          screeningResults,
+          clinicalNotes: clinicalNotes || '',
+          donationDate: now,
+          expiryDate,
+        };
+
+    // Single atomic transition guarded by ownership and open status
+    const donation = await Donation.findOneAndUpdate(
+      {
+        ...query,
+        hospitalId: session.user.id,
+        status: { $in: ['accepted', 'in_transit'] },
+      },
+      { $set: updateSet },
+      { returnDocument: 'after' },
+    ).lean();
+
+    if (!donation) {
+      const existingOwned = await Donation.findOne({
+        ...query,
+        hospitalId: session.user.id,
+      })
+        .select('status')
+        .lean();
+
+      if (existingOwned) {
+        return {
+          success: false,
+          error: `This blood donation has already been finalized (status: ${existingOwned.status}).`,
+        };
+      }
+
+      return { success: false, error: 'Donation intake record not found.' };
+    }
+
+    // Apply 120-day medical cooldown timestamp while preserving Donor.isEligible
+    await Donor.findByIdAndUpdate(donation.donorId, {
+      lastDonationDate: now,
+      $addToSet: { history: donation._id },
+    });
+
+    if (isReactiveScreening) {
+      if (donation.requestId) {
+        await releaseRequestCommitment(donation.requestId);
       }
 
       revalidatePath('/hospital/dashboard');
       revalidatePath('/hospital/tracking');
+      revalidatePath('/hospital/profile');
+      revalidatePath('/admin/dashboard');
       if (donation.requestId) {
         revalidatePath(`/hospital/tracking/${donation.requestId.toString()}`);
       }
@@ -542,30 +734,7 @@ export async function completeBloodDonation(
       };
     }
 
-    // 35 days CPD-A1 whole blood preservation standard
-    const expiryDate = new Date(now.getTime() + 35 * 24 * 60 * 60 * 1000);
-    // 120 days clinical recovery period
-    const nextEligibleDate = new Date(
-      now.getTime() + 120 * 24 * 60 * 60 * 1000,
-    );
-
-    // 1. Update Donation record with clinical intake ledger details
-    donation.status = 'completed';
-    donation.units = units;
-    donation.batchNumber = batchNumber;
-    donation.screeningResults = screeningResults;
-    donation.clinicalNotes = clinicalNotes || '';
-    donation.donationDate = now;
-    donation.expiryDate = expiryDate;
-    await donation.save();
-
-    // 2. Apply 120-day medical cooldown timestamp while preserving Donor.isEligible
-    await Donor.findByIdAndUpdate(donation.donorId, {
-      lastDonationDate: now,
-      $addToSet: { history: donation._id },
-    });
-
-    // 3. Aggregate completed units for the associated DonationRequest (excludes quarantined)
+    // Aggregate completed units for the associated DonationRequest (excludes quarantined)
     if (donation.requestId) {
       const request = await DonationRequest.findById(donation.requestId).lean();
       if (request) {
@@ -595,19 +764,26 @@ export async function completeBloodDonation(
           );
 
           if (transitionedRequest) {
-            await Hospital.findOneAndUpdate(
-              {
-                _id: session.user.id,
-                activeRequestsCount: { $gt: 0 },
-              },
-              { $inc: { activeRequestsCount: -1 } },
+            // Expire any remaining open accepted commitments on this fulfilled request
+            await Donation.updateMany(
+              { requestId: request._id, status: 'accepted' },
+              { $set: { status: 'expired' } },
             );
+
+            // Recompute & sync Hospital.activeRequestsCount accurately
+            const activeCount = await DonationRequest.countDocuments({
+              hospitalId: session.user.id,
+              status: { $in: ['pending', 'accepted', 'in_transit'] },
+            });
+            await Hospital.findByIdAndUpdate(session.user.id, {
+              $set: { activeRequestsCount: activeCount },
+            });
           }
         }
       }
     }
 
-    // 4. Send Automated Thank-You & Recovery Email
+    // Send Automated Thank-You & Recovery Email
     const donor = await Donor.findById(donation.donorId).lean();
 
     if (donor?.email) {
@@ -628,7 +804,7 @@ export async function completeBloodDonation(
           to: donor.email,
           name: donor.fullName || 'Valued Donor',
           hospitalName:
-            hospital?.name || session.user.name || 'Hospital Facility',
+            hospital.name || session.user.name || 'Hospital Facility',
           bloodGroup: donation.bloodGroup,
           units,
           donationDate: formattedDonationDate,
@@ -645,6 +821,8 @@ export async function completeBloodDonation(
     // Revalidate paths
     revalidatePath('/hospital/dashboard');
     revalidatePath('/hospital/tracking');
+    revalidatePath('/hospital/profile');
+    revalidatePath('/admin/dashboard');
     if (donation.requestId) {
       revalidatePath(`/hospital/tracking/${donation.requestId.toString()}`);
     }
@@ -665,9 +843,7 @@ export async function completeBloodDonation(
     return {
       success: false,
       error:
-        error instanceof Error
-          ? error.message
-          : 'An unexpected error occurred while completing the blood donation.',
+        'An unexpected error occurred while completing the blood donation.',
     };
   }
 }
