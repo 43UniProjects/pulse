@@ -5,7 +5,29 @@ import mongoose from 'mongoose';
 import { revalidatePath } from 'next/cache';
 import { connectToDatabase } from '@/lib/db/connect';
 import { validateRoleAccess } from '@/lib/auth/guard';
+import { Admin } from '@/lib/models/admin.model';
 import { Faq } from '@/lib/models/faq.model';
+
+async function incrementAdminActionsLogged(
+  adminId: string,
+  email: string,
+  name?: string | null,
+) {
+  await Admin.findByIdAndUpdate(
+    adminId,
+    {
+      $inc: { actionsLogged: 1 },
+      $setOnInsert: {
+        fullName: name?.trim() || 'Administrator',
+        email,
+        role: 'moderator',
+        status: 'active',
+        department: 'Operations',
+      },
+    },
+    { upsert: true, setDefaultsOnInsert: true },
+  );
+}
 
 export type FaqActionState = {
   success?: boolean;
@@ -35,7 +57,7 @@ export async function addFaq(
   prevState: FaqActionState | null,
   formData: FormData,
 ): Promise<FaqActionState> {
-  await validateRoleAccess('admin');
+  const session = await validateRoleAccess('admin');
 
   const validated = faqContentSchema.safeParse({
     question: formData.get('question')?.toString() ?? '',
@@ -55,13 +77,17 @@ export async function addFaq(
       question: validated.data.question,
       answer: validated.data.answer,
     });
+    await incrementAdminActionsLogged(
+      session.user.id,
+      session.user.email,
+      session.user.name,
+    );
     revalidatePath('/admin/faqs');
     revalidatePath('/support');
     return { success: true, message: 'FAQ added successfully.' };
   } catch (error: unknown) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'Failed to add FAQ.';
-    return { success: false, error: errorMessage };
+    console.error('[Action: addFaq]', error);
+    return { success: false, error: 'Failed to add FAQ. Please try again.' };
   }
 }
 
@@ -69,7 +95,7 @@ export async function updateFaq(
   prevState: FaqActionState | null,
   formData: FormData,
 ): Promise<FaqActionState> {
-  await validateRoleAccess('admin');
+  const session = await validateRoleAccess('admin');
 
   const idResult = faqIdSchema.safeParse(formData.get('id')?.toString() ?? '');
   if (!idResult.success) {
@@ -106,18 +132,23 @@ export async function updateFaq(
       return { success: false, error: 'FAQ not found.' };
     }
 
+    await incrementAdminActionsLogged(
+      session.user.id,
+      session.user.email,
+      session.user.name,
+    );
+
     revalidatePath('/admin/faqs');
     revalidatePath('/support');
     return { success: true, message: 'FAQ updated successfully.' };
   } catch (error: unknown) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'Failed to update FAQ.';
-    return { success: false, error: errorMessage };
+    console.error('[Action: updateFaq]', error);
+    return { success: false, error: 'Failed to update FAQ. Please try again.' };
   }
 }
 
 export async function deleteFaq(id: string): Promise<FaqActionState> {
-  await validateRoleAccess('admin');
+  const session = await validateRoleAccess('admin');
 
   const idResult = faqIdSchema.safeParse(id);
   if (!idResult.success) {
@@ -134,12 +165,17 @@ export async function deleteFaq(id: string): Promise<FaqActionState> {
       return { success: false, error: 'FAQ not found.' };
     }
 
+    await incrementAdminActionsLogged(
+      session.user.id,
+      session.user.email,
+      session.user.name,
+    );
+
     revalidatePath('/admin/faqs');
     revalidatePath('/support');
     return { success: true, message: 'FAQ deleted successfully.' };
   } catch (error: unknown) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'Failed to delete FAQ.';
-    return { success: false, error: errorMessage };
+    console.error('[Action: deleteFaq]', error);
+    return { success: false, error: 'Failed to delete FAQ. Please try again.' };
   }
 }

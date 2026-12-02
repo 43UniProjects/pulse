@@ -6,9 +6,37 @@ import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Admin } from '@/lib/models/admin.model';
+import { Donor } from '@/lib/models/donor.model';
 import { Hospital } from '@/lib/models/hospital.model';
 import { User } from '@/lib/models/user.model';
 import { auth } from '@/lib/auth/config';
+
+const hospitalVerificationActionSchema = z.enum([
+  'approve',
+  'reject',
+  'pending',
+]);
+
+async function incrementAdminActionsLogged(
+  adminId: string,
+  email: string,
+  name?: string | null,
+) {
+  await Admin.findByIdAndUpdate(
+    adminId,
+    {
+      $inc: { actionsLogged: 1 },
+      $setOnInsert: {
+        fullName: name?.trim() || 'Administrator',
+        email,
+        role: 'moderator',
+        status: 'active',
+        department: 'Operations',
+      },
+    },
+    { upsert: true, setDefaultsOnInsert: true },
+  );
+}
 
 // Zod Schema based on AdminEntity Form requirements
 const adminSchema = z.object({
@@ -31,7 +59,7 @@ export async function updateAdminProfile(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'admin') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       success: false,
       error:
@@ -66,9 +94,16 @@ export async function updateAdminProfile(
     await connectToDatabase();
 
     const dbUser = await User.findById(session.user.id)
-      .select('isActive')
+      .select('isActive role')
       .lean();
-    if (dbUser?.isActive === false) {
+    if (!dbUser || dbUser.role !== 'admin') {
+      return {
+        success: false,
+        error:
+          'You must be logged in as an administrator to update this profile.',
+      };
+    }
+    if (dbUser.isActive === false) {
       return {
         success: false,
         error: 'Your administrator account has been suspended.',
@@ -83,7 +118,7 @@ export async function updateAdminProfile(
       {
         fullName: validatedData.data.fullName,
         email: lockedEmail,
-        phone: validatedData.data.phone || undefined,
+        phone: validatedData.data.phone ?? '',
         department: validatedData.data.department,
         $inc: { actionsLogged: 1 },
       },
@@ -99,6 +134,7 @@ export async function updateAdminProfile(
       profileCompleted: true,
     });
 
+    revalidatePath('/admin', 'layout');
     revalidatePath('/admin/profile');
     revalidatePath('/admin/dashboard');
 
@@ -122,7 +158,7 @@ export async function verifyHospitalAction(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'admin') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return { success: false, error: 'Unauthorized' };
   }
 
@@ -130,20 +166,28 @@ export async function verifyHospitalAction(
     return { success: false, error: 'Invalid hospital identifier.' };
   }
 
+  const parsedAction = hospitalVerificationActionSchema.safeParse(action);
+  if (!parsedAction.success) {
+    return { success: false, error: 'Invalid verification action.' };
+  }
+
   try {
     await connectToDatabase();
 
     const currentAdmin = await User.findById(session.user.id)
-      .select('isActive')
+      .select('isActive role')
       .lean();
-    if (currentAdmin?.isActive === false) {
+    if (!currentAdmin || currentAdmin.role !== 'admin') {
+      return { success: false, error: 'Unauthorized' };
+    }
+    if (currentAdmin.isActive === false) {
       return { success: false, error: 'Account suspended.' };
     }
 
     const newStatus =
-      action === 'approve'
+      parsedAction.data === 'approve'
         ? 'verified'
-        : action === 'reject'
+        : parsedAction.data === 'reject'
           ? 'rejected'
           : 'pending';
 
@@ -161,12 +205,20 @@ export async function verifyHospitalAction(
       return { success: false, error: 'Hospital record not found.' };
     }
 
-    await Admin.findByIdAndUpdate(session.user.id, {
-      $inc: { actionsLogged: 1 },
-    });
+    await incrementAdminActionsLogged(
+      session.user.id,
+      session.user.email,
+      session.user.name,
+    );
 
     revalidatePath('/admin/verify-hospitals');
     revalidatePath('/admin/dashboard');
+    revalidatePath('/hospital', 'layout');
+    revalidatePath('/hospital/dashboard');
+    revalidatePath('/hospital/post-request');
+    revalidatePath('/hospital/donors');
+    revalidatePath('/hospital/tracking');
+    revalidatePath('/hospital/profile');
 
     return { success: true };
   } catch (error: unknown) {
@@ -186,12 +238,16 @@ export async function toggleUserStatusAction(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'admin') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return { success: false, error: 'Unauthorized' };
   }
 
   if (!mongoose.Types.ObjectId.isValid(userId)) {
     return { success: false, error: 'Invalid user identifier.' };
+  }
+
+  if (typeof isActive !== 'boolean') {
+    return { success: false, error: 'Invalid account status value.' };
   }
 
   if (userId === session.user.id) {
@@ -205,9 +261,12 @@ export async function toggleUserStatusAction(
     await connectToDatabase();
 
     const currentAdmin = await User.findById(session.user.id)
-      .select('isActive')
+      .select('isActive role')
       .lean();
-    if (currentAdmin?.isActive === false) {
+    if (!currentAdmin || currentAdmin.role !== 'admin') {
+      return { success: false, error: 'Unauthorized' };
+    }
+    if (currentAdmin.isActive === false) {
       return { success: false, error: 'Account suspended.' };
     }
 
@@ -227,9 +286,28 @@ export async function toggleUserStatusAction(
       });
     }
 
-    await Admin.findByIdAndUpdate(session.user.id, {
-      $inc: { actionsLogged: 1 },
-    });
+    if (!isActive) {
+      const db = mongoose.connection.db;
+      if (db) {
+        await db.collection('sessions').deleteMany({
+          userId: {
+            $in: [new mongoose.Types.ObjectId(userId), userId],
+          },
+        });
+      }
+
+      if (updatedUser.role === 'donor') {
+        await Donor.findByIdAndUpdate(userId, {
+          $set: { isAvailable: false },
+        });
+      }
+    }
+
+    await incrementAdminActionsLogged(
+      session.user.id,
+      session.user.email,
+      session.user.name,
+    );
 
     revalidatePath('/admin/manage-users');
     revalidatePath('/admin/dashboard');

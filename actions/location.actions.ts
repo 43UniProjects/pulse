@@ -1,6 +1,8 @@
 'use server';
 
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
+import { revalidatePath } from 'next/cache';
 import { auth } from '@/lib/auth/config';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
@@ -32,7 +34,7 @@ export async function syncDonorLocation(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'donor') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       success: false,
       error: 'Unauthorized: Donor access required',
@@ -44,17 +46,25 @@ export async function syncDonorLocation(
     await connectToDatabase();
 
     const dbUser = await User.findById(session.user.id)
-      .select('isActive profileCompleted')
+      .select('isActive role profileCompleted')
       .lean();
+
+    if (!dbUser || dbUser.role !== 'donor') {
+      return {
+        success: false,
+        error: 'Unauthorized: Donor access required',
+      };
+    }
+
     const hasCompletedProfile = Boolean(
-      dbUser?.profileCompleted ?? dbUser?.isActive,
+      dbUser.profileCompleted ?? dbUser.isActive,
     );
 
-    if (!dbUser || dbUser.isActive === false || !hasCompletedProfile) {
+    if (dbUser.isActive === false || !hasCompletedProfile) {
       return {
         success: false,
         error:
-          dbUser?.isActive === false
+          dbUser.isActive === false
             ? 'Account suspended. Location sync is disabled.'
             : 'Please complete your donor profile before syncing live location.',
       };
@@ -69,6 +79,9 @@ export async function syncDonorLocation(
       },
       lastLocationUpdatedAt: new Date(),
     });
+
+    revalidatePath('/donor/dashboard');
+    revalidatePath('/donor/requests');
 
     return {
       success: true,

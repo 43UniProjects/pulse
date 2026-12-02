@@ -47,6 +47,62 @@ export interface PushDispatchResult {
 const EMERGENCY_PUSH_TTL_SECONDS = 3600;
 const STALE_HTTP_STATUS_CODES = new Set([404, 410]);
 
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+]);
+
+const ALLOWED_PUSH_SUFFIXES = [
+  '.notify.windows.com',
+  '.push.apple.com',
+  '.googleapis.com',
+] as const;
+
+const IPV4_LITERAL_REGEX = /^\d{1,3}(\.\d{1,3}){3}$/;
+
+/**
+ * Validates that a Web Push subscription endpoint points to a known, public
+ * HTTPS browser push service (mitigating SSRF against internal/private hosts).
+ */
+export function isAllowedPushEndpoint(rawUrl: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  if (parsed.username || parsed.password || parsed.port) {
+    return false;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === 'localhost' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.includes(':') ||
+    host.startsWith('[') ||
+    IPV4_LITERAL_REGEX.test(host)
+  ) {
+    return false;
+  }
+
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) {
+    return true;
+  }
+
+  return ALLOWED_PUSH_SUFFIXES.some(
+    (suffix) => host.endsWith(suffix) && host.length > suffix.length,
+  );
+}
+
 let configuredVapidSignature: string | null = null;
 
 /**
@@ -171,6 +227,14 @@ export async function dispatchPushAlerts({
     return { attempted: 0, sent: 0, failed: 0, removedStale: 0 };
   }
 
+  const allowedSubscriptions = subscriptions.filter((sub) =>
+    isAllowedPushEndpoint(sub.endpoint),
+  );
+
+  if (allowedSubscriptions.length === 0) {
+    return { attempted: 0, sent: 0, failed: 0, removedStale: 0 };
+  }
+
   const serializedPayload = JSON.stringify(payload);
   const requestOptions: RequestOptions = {
     TTL: EMERGENCY_PUSH_TTL_SECONDS,
@@ -178,7 +242,7 @@ export async function dispatchPushAlerts({
   };
 
   const results = await Promise.allSettled(
-    subscriptions.map((sub) => {
+    allowedSubscriptions.map((sub) => {
       const target: WebPushSubscription = {
         endpoint: sub.endpoint,
         expirationTime: sub.expirationTime ?? null,
@@ -204,7 +268,7 @@ export async function dispatchPushAlerts({
     failed += 1;
     const statusCode = getPushErrorStatusCode(result.reason);
     if (statusCode !== null && STALE_HTTP_STATUS_CODES.has(statusCode)) {
-      staleIds.push(subscriptions[index]._id);
+      staleIds.push(allowedSubscriptions[index]._id);
     } else {
       console.error(
         `[PushAlert] Failed to send push notification (status=${statusCode ?? 'unknown'}):`,
@@ -229,7 +293,7 @@ export async function dispatchPushAlerts({
   }
 
   return {
-    attempted: subscriptions.length,
+    attempted: allowedSubscriptions.length,
     sent,
     failed,
     removedStale,

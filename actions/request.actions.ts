@@ -9,6 +9,7 @@ import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
 import { Hospital } from '@/lib/models/hospital.model';
 import { DonationRequest } from '@/lib/models/donation-request.model';
+import { User } from '@/lib/models/user.model';
 import {
   buildEligibleDonorNearSphereQuery,
   calculateDistanceKm,
@@ -84,6 +85,7 @@ interface MatchedDonorRecord {
   fullName?: string;
   email?: string;
   emailAlertsEnabled?: boolean;
+  radiusPreferenceKm?: number;
   location?: {
     coordinates?: number[];
   };
@@ -208,9 +210,38 @@ export async function createDonationRequest(
       radiusKm,
     });
 
-    const eligibleDonors = (await Donor.find(
+    const candidateDonors = (await Donor.find(
       donorQuery,
     ).lean()) as unknown as MatchedDonorRecord[];
+
+    const candidateIds = candidateDonors.map((donor) => donor._id);
+    const activeUsers =
+      candidateIds.length > 0
+        ? await User.find({
+            _id: { $in: candidateIds },
+            isActive: true,
+            role: 'donor',
+          })
+            .select('_id')
+            .lean()
+        : [];
+
+    const activeUserIdSet = new Set(
+      activeUsers.map((user) => user._id.toString()),
+    );
+
+    const eligibleDonors = candidateDonors.filter((donor) => {
+      if (!activeUserIdSet.has(donor._id.toString())) {
+        return false;
+      }
+
+      const donorRadiusPreference = donor.radiusPreferenceKm ?? 10;
+      const distanceKm = calculateDistanceKm(
+        hospitalCoordinates,
+        normalizeCoordinates(donor.location?.coordinates),
+      );
+      return distanceKm <= donorRadiusPreference;
+    });
 
     const matchedDonorIds = eligibleDonors.map((donor) => donor._id);
 
@@ -261,9 +292,20 @@ export async function createDonationRequest(
       throw new Error('Failed to generate a unique request identifier.');
     }
 
-    await Hospital.findByIdAndUpdate(session.user.id, {
-      $inc: { activeRequestsCount: 1 },
-    });
+    try {
+      const activeRequestsCount = await DonationRequest.countDocuments({
+        hospitalId: session.user.id,
+        status: { $in: ['pending', 'accepted', 'in_transit'] },
+      });
+      await Hospital.findByIdAndUpdate(session.user.id, {
+        $set: { activeRequestsCount },
+      });
+    } catch (syncError) {
+      console.error(
+        '[Action: createDonationRequest] Failed to sync activeRequestsCount:',
+        syncError,
+      );
+    }
 
     const requestObjectId = createdRequest._id.toString();
 
@@ -351,6 +393,8 @@ export async function createDonationRequest(
 
     revalidatePath('/hospital/dashboard');
     revalidatePath('/hospital/tracking');
+    revalidatePath('/hospital/profile');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/donor/dashboard');
     revalidatePath('/donor/requests');
 

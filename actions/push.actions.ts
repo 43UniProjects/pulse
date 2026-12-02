@@ -1,20 +1,30 @@
 'use server';
 
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { auth } from '@/lib/auth/config';
 import { connectToDatabase } from '@/lib/db/connect';
 import { User } from '@/lib/models/user.model';
 import { PushSubscription } from '@/lib/models/push-subscription.model';
+import { isAllowedPushEndpoint } from '@/lib/notifications/push-alert';
 import type { SerializedPushSubscription } from '@/types/push-subscription.type';
 
+const MAX_SUBSCRIPTIONS_PER_DONOR = 5;
+
+const endpointSchema = z
+  .string()
+  .trim()
+  .url('Invalid push subscription endpoint URL')
+  .max(2048, 'Push subscription endpoint is too long')
+  .refine(
+    isAllowedPushEndpoint,
+    'Push subscription endpoint must use a supported browser push service.',
+  );
+
 const pushSubscriptionSchema = z.object({
-  endpoint: z
-    .string()
-    .trim()
-    .url('Invalid push subscription endpoint URL')
-    .max(2048, 'Push subscription endpoint is too long'),
+  endpoint: endpointSchema,
   expirationTime: z.number().nullable().optional(),
   keys: z.object({
     p256dh: z.string().trim().min(1, 'Missing p256dh subscription key'),
@@ -22,13 +32,16 @@ const pushSubscriptionSchema = z.object({
   }),
 });
 
-const endpointSchema = z
-  .string()
-  .trim()
-  .url('Invalid push subscription endpoint URL')
-  .max(2048, 'Push subscription endpoint is too long');
-
 const userAgentSchema = z.string().trim().max(512).optional().default('');
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 11000
+  );
+}
 
 export interface PushActionResult {
   success: boolean;
@@ -46,7 +59,7 @@ async function getActiveDonorSession(): Promise<
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'donor') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       ok: false,
       error: 'You must be signed in as a donor to manage push notifications.',
@@ -56,18 +69,30 @@ async function getActiveDonorSession(): Promise<
   await connectToDatabase();
 
   const dbUser = await User.findById(session.user.id)
-    .select('isActive profileCompleted')
+    .select('isActive role profileCompleted')
     .lean();
-  const hasCompletedProfile = Boolean(
-    dbUser?.profileCompleted ?? dbUser?.isActive,
-  );
-  if (!dbUser || dbUser.isActive === false || !hasCompletedProfile) {
+
+  if (!dbUser || dbUser.role !== 'donor') {
     return {
       ok: false,
-      error:
-        dbUser?.isActive === false
-          ? 'Your account has been suspended.'
-          : 'Please complete and save your donor profile first.',
+      error: 'You must be signed in as a donor to manage push notifications.',
+    };
+  }
+
+  if (dbUser.isActive === false) {
+    return {
+      ok: false,
+      error: 'Your account has been suspended.',
+    };
+  }
+
+  const hasCompletedProfile = Boolean(
+    dbUser.profileCompleted ?? dbUser.isActive,
+  );
+  if (!hasCompletedProfile) {
+    return {
+      ok: false,
+      error: 'Please complete and save your donor profile first.',
     };
   }
 
@@ -102,24 +127,58 @@ export async function savePushSubscription(
   try {
     const { endpoint, expirationTime, keys } = parsedSubscription.data;
 
-    await PushSubscription.findOneAndUpdate(
-      { endpoint },
-      {
+    // Enforce max subscriptions per donor by pruning oldest entries when adding a new endpoint
+    const existingForEndpoint = await PushSubscription.exists({
+      donorId: authResult.donorId,
+      endpoint,
+    });
+
+    if (!existingForEndpoint) {
+      const existingSubs = await PushSubscription.find({
         donorId: authResult.donorId,
-        endpoint,
-        expirationTime: expirationTime ?? null,
-        keys: {
-          p256dh: keys.p256dh,
-          auth: keys.auth,
-        },
-        userAgent: safeUserAgent,
+      })
+        .sort({ updatedAt: 1, createdAt: 1 })
+        .select('_id')
+        .lean();
+
+      if (existingSubs.length >= MAX_SUBSCRIPTIONS_PER_DONOR) {
+        const overflowCount =
+          existingSubs.length - (MAX_SUBSCRIPTIONS_PER_DONOR - 1);
+        const oldestIds = existingSubs
+          .slice(0, overflowCount)
+          .map((sub) => sub._id);
+        await PushSubscription.deleteMany({ _id: { $in: oldestIds } });
+      }
+    }
+
+    const upsertPayload = {
+      donorId: authResult.donorId,
+      endpoint,
+      expirationTime: expirationTime ?? null,
+      keys: {
+        p256dh: keys.p256dh,
+        auth: keys.auth,
       },
-      {
+      userAgent: safeUserAgent,
+    };
+
+    try {
+      await PushSubscription.findOneAndUpdate({ endpoint }, upsertPayload, {
         upsert: true,
         returnDocument: 'after',
         setDefaultsOnInsert: true,
-      },
-    );
+      });
+    } catch (upsertError) {
+      if (isDuplicateKeyError(upsertError)) {
+        await PushSubscription.findOneAndUpdate({ endpoint }, upsertPayload, {
+          upsert: true,
+          returnDocument: 'after',
+          setDefaultsOnInsert: true,
+        });
+      } else {
+        throw upsertError;
+      }
+    }
 
     revalidatePath('/donor/dashboard');
 

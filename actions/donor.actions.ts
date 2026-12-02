@@ -1,6 +1,7 @@
 'use server';
 
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { BLOOD_GROUPS } from '@/types/common.type';
@@ -54,7 +55,7 @@ export async function updateDonorProfile(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'donor') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       success: false,
       error: 'You must be logged in as a donor to update your profile.',
@@ -97,9 +98,15 @@ export async function updateDonorProfile(
     await connectToDatabase();
 
     const dbUser = await User.findById(session.user.id)
-      .select('isActive')
+      .select('isActive role')
       .lean();
-    if (dbUser?.isActive === false) {
+    if (!dbUser || dbUser.role !== 'donor') {
+      return {
+        success: false,
+        error: 'You must be logged in as a donor to update your profile.',
+      };
+    }
+    if (dbUser.isActive === false) {
       return {
         success: false,
         error: 'Your account has been suspended. Please contact support.',
@@ -143,32 +150,33 @@ export async function updateDonorProfile(
     // Strict lock: enforce user's authenticated email
     const lockedEmail = session.user.email;
 
-    await Donor.findByIdAndUpdate(
-      session.user.id,
-      {
-        fullName,
-        email: lockedEmail,
-        phone,
-        bloodGroup,
-        dateOfBirth: new Date(dateOfBirth),
-        address,
-        location: {
-          type: 'Point',
-          coordinates: [longitude, latitude],
-        },
-        lastLocationUpdatedAt: locationCheck.nextLocationUpdatedAt,
-        radiusPreferenceKm,
-        isAvailable,
-        liveLocationSync,
-        smsAlertsEnabled,
-        emailAlertsEnabled,
-      },
-      {
-        upsert: true,
-        returnDocument: 'after',
-        setDefaultsOnInsert: true,
-      },
-    );
+    const updatePayload: Record<string, unknown> = {
+      fullName,
+      email: lockedEmail,
+      phone,
+      bloodGroup,
+      dateOfBirth: new Date(dateOfBirth),
+      address,
+      radiusPreferenceKm,
+      isAvailable,
+      liveLocationSync,
+      smsAlertsEnabled,
+      emailAlertsEnabled,
+    };
+
+    if (locationCaptured || !existingDonor) {
+      updatePayload.location = {
+        type: 'Point',
+        coordinates: [longitude, latitude],
+      };
+      updatePayload.lastLocationUpdatedAt = locationCheck.nextLocationUpdatedAt;
+    }
+
+    await Donor.findByIdAndUpdate(session.user.id, updatePayload, {
+      upsert: true,
+      returnDocument: 'after',
+      setDefaultsOnInsert: true,
+    });
 
     await User.findByIdAndUpdate(session.user.id, {
       name: fullName,

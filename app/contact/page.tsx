@@ -69,9 +69,12 @@ export default function ContactPage() {
                   <p className="text-xs text-muted-foreground mb-2">
                     For hospitals requiring immediate dispatch override.
                   </p>
-                  <p className="text-primary font-mono font-medium text-sm">
+                  <a
+                    href="tel:+94112345678"
+                    className="text-primary font-mono font-medium text-sm hover:underline"
+                  >
                     +94 11 234 5678
-                  </p>
+                  </a>
                 </div>
               </div>
 
@@ -87,9 +90,12 @@ export default function ContactPage() {
                   <p className="text-xs text-muted-foreground mb-2">
                     For system integration, API keys, and account issues.
                   </p>
-                  <p className="text-foreground font-medium text-sm">
+                  <a
+                    href="mailto:support@pulsenetwork.lk"
+                    className="text-foreground font-medium text-sm hover:text-primary hover:underline"
+                  >
                     support@pulsenetwork.lk
-                  </p>
+                  </a>
                 </div>
               </div>
 
@@ -112,19 +118,20 @@ export default function ContactPage() {
                 </div>
               </div>
 
-              {/* SLA Response Guarantee Card */}
+              {/* Operations Desk Card */}
               <div className="bg-card border border-border rounded-xl p-5 shadow-sm flex items-start gap-4">
                 <div className="w-10 h-10 rounded-md bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
                   <Clock className="w-5 h-5 text-primary" />
                 </div>
                 <div>
                   <h3 className="font-semibold text-foreground text-sm mb-1">
-                    Guaranteed Response SLA
+                    Support &amp; Operations Desk
                   </h3>
                   <p className="text-xs text-muted-foreground leading-relaxed">
-                    Hospital emergency tickets are routed directly to our Tier 1
-                    operations desk with a guaranteed 3-minute response SLA.
-                    Donor inquiries are processed within 24 hours.
+                    Hospital emergency coordination tickets are prioritized by
+                    our operations team. General donor and technical support
+                    inquiries are reviewed as quickly as possible during
+                    operating hours.
                   </p>
                 </div>
               </div>

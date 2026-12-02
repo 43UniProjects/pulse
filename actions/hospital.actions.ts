@@ -4,7 +4,6 @@ import { z } from 'zod';
 import mongoose from 'mongoose';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
-import { HOSPITAL_TYPE } from '@/types/hospital.type';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Hospital } from '@/lib/models/hospital.model';
 import { Donor } from '@/lib/models/donor.model';
@@ -12,36 +11,9 @@ import { User } from '@/lib/models/user.model';
 import { auth } from '@/lib/auth/config';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { verifyProfileLocationCapture } from '@/lib/location/profile-location';
+import { hospitalSchema } from '@/lib/validators/hospital.schema';
 
-// Zod Schema based on HospitalEntity Form requirements
-const hospitalSchema = z.object({
-  name: z.string().trim().min(2, 'Facility name must be at least 2 characters'),
-  facilityType: z.enum(HOSPITAL_TYPE as unknown as [string, ...string[]]),
-  website: z
-    .string()
-    .trim()
-    .url('Invalid website URL')
-    .optional()
-    .or(z.literal('')),
-  hotline: z.string().trim().min(9, 'Hotline number is required'),
-  address: z.string().trim().min(5, 'Full street address is required'),
-  city: z.string().trim().min(2, 'City is required'),
-  latitude: z.coerce.number().min(-90).max(90),
-  longitude: z.coerce.number().min(-180).max(180),
-  coordinatorName: z.string().trim().min(2, 'Coordinator name is required'),
-  coordinatorDesignation: z
-    .string()
-    .trim()
-    .min(2, 'Coordinator designation is required'),
-  coordinatorContactNumber: z
-    .string()
-    .trim()
-    .min(9, 'Coordinator contact is required'),
-  coordinatorEmail: z
-    .string()
-    .trim()
-    .email('Invalid coordinator email address'),
-});
+const donorVerificationStatusSchema = z.boolean();
 
 export type HospitalActionState = {
   success?: boolean;
@@ -57,7 +29,7 @@ export async function updateHospitalProfile(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'hospital') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       success: false,
       error: 'You must be logged in as a hospital to update this profile.',
@@ -100,9 +72,15 @@ export async function updateHospitalProfile(
     await connectToDatabase();
 
     const dbUser = await User.findById(session.user.id)
-      .select('isActive')
+      .select('isActive role')
       .lean();
-    if (dbUser?.isActive === false) {
+    if (!dbUser || dbUser.role !== 'hospital') {
+      return {
+        success: false,
+        error: 'You must be logged in as a hospital to update this profile.',
+      };
+    }
+    if (dbUser.isActive === false) {
       return {
         success: false,
         error: 'Your account has been suspended. Please contact support.',
@@ -194,6 +172,11 @@ export async function toggleDonorVerification(
     return { success: false, error: 'Invalid donor identifier.' };
   }
 
+  const parsedStatus = donorVerificationStatusSchema.safeParse(newStatus);
+  if (!parsedStatus.success) {
+    return { success: false, error: 'Invalid donor verification status.' };
+  }
+
   try {
     await connectToDatabase();
 
@@ -210,7 +193,7 @@ export async function toggleDonorVerification(
 
     const updatedDonor = await Donor.findByIdAndUpdate(
       donorId,
-      { isEligible: newStatus },
+      { isEligible: parsedStatus.data },
       { returnDocument: 'after' },
     );
 
@@ -219,6 +202,9 @@ export async function toggleDonorVerification(
     }
 
     revalidatePath('/hospital/donors');
+    revalidatePath('/donor/dashboard');
+    revalidatePath('/donor/profile');
+    revalidatePath('/donor/requests');
     return { success: true };
   } catch (error: unknown) {
     console.error('[Action: toggleDonorVerification]', error);
