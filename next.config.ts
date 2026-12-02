@@ -33,7 +33,7 @@ const nextConfig: NextConfig = {
     cssChunking: true,
 
     // Prevents large third-party modular packages from ballooning build times
-    optimizePackageImports: ['lucide-react', '@headlessui/react'],
+    optimizePackageImports: ['lucide-react', '@base-ui/react'],
   },
 
   // 5. Build Safety & Cleanliness

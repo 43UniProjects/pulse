@@ -1,8 +1,12 @@
 import { Metadata } from 'next';
+import { Suspense } from 'react';
+import GenericFallback from '@/components/fallback';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
+import { calculateDistanceKm } from '@/lib/geo';
 import { DonationRequest } from '@/lib/models/donation-request.model';
 import { Donation } from '@/lib/models/donation.model';
+import '@/lib/models/donor.model';
 import HospitalTrackingClient, {
   TrackingRequestItem,
   RespondingDonorItem,
@@ -14,17 +18,34 @@ export const metadata: Metadata = {
     'Monitor active blood requests and incoming donors in real-time.',
 };
 
-export default async function HospitalTrackingPage() {
+async function HospitalTrackingContent() {
   const session = await validateRoleAccess('hospital');
   await connectToDatabase();
 
   const requestsRaw = await DonationRequest.find({
     hospitalId: session.user.id,
+    status: { $nin: ['completed', 'declined'] },
   })
     .sort({ createdAt: -1 })
     .lean();
 
   const requestIds = requestsRaw.map((r) => r._id);
+  const requestCoordsMap = new Map<string, [number, number]>();
+  const requestBloodGroupMap = new Map<string, string>();
+
+  for (const req of requestsRaw) {
+    const idStr = req._id.toString();
+    if (
+      Array.isArray(req.location?.coordinates) &&
+      req.location.coordinates.length === 2
+    ) {
+      requestCoordsMap.set(idStr, [
+        req.location.coordinates[0],
+        req.location.coordinates[1],
+      ]);
+    }
+    requestBloodGroupMap.set(idStr, req.bloodGroup);
+  }
 
   interface PopulatedDonation {
     _id: unknown;
@@ -34,14 +55,19 @@ export default async function HospitalTrackingPage() {
       fullName?: string;
       phone?: string;
       bloodGroup?: string;
+      location?: { coordinates?: [number, number] };
     } | null;
+    bloodGroup?: string;
+    units?: number;
     status: string;
   }
 
   const donationsRaw = (await Donation.find({
     requestId: { $in: requestIds },
+    status: { $ne: 'declined' },
   })
-    .populate('donorId', 'fullName phone bloodGroup')
+    .populate('donorId', 'fullName phone bloodGroup location')
+    .sort({ createdAt: -1 })
     .lean()) as unknown as PopulatedDonation[];
 
   const donationsByRequest: Record<string, RespondingDonorItem[]> = {};
@@ -53,12 +79,32 @@ export default async function HospitalTrackingPage() {
     }
 
     const donor = d.donorId;
+    const hospitalCoords = requestCoordsMap.get(reqIdStr);
+    const donorCoords = donor?.location?.coordinates;
+
+    let distanceKm: number | null = null;
+    if (
+      hospitalCoords &&
+      Array.isArray(donorCoords) &&
+      donorCoords.length === 2
+    ) {
+      distanceKm = calculateDistanceKm(
+        [donorCoords[0], donorCoords[1]],
+        hospitalCoords,
+      );
+    }
+
     donationsByRequest[reqIdStr].push({
       _id: String(d._id),
       name: donor?.fullName || 'Anonymous Donor',
       phone: donor?.phone || 'Contact pending',
-      bloodGroup: donor?.bloodGroup || 'O+',
-      etaMins: 15,
+      bloodGroup:
+        donor?.bloodGroup ||
+        d.bloodGroup ||
+        requestBloodGroupMap.get(reqIdStr) ||
+        'Unknown',
+      distanceKm,
+      units: d.units ?? 1,
       status: (d.status as RespondingDonorItem['status']) || 'pending',
     });
   });
@@ -66,7 +112,9 @@ export default async function HospitalTrackingPage() {
   const trackingRequests: TrackingRequestItem[] = requestsRaw.map((req) => {
     const reqIdStr = req._id.toString();
     const responses = donationsByRequest[reqIdStr] || [];
-    const fulfilled = responses.filter((r) => r.status === 'completed').length;
+    const fulfilledUnits = responses
+      .filter((r) => r.status === 'completed')
+      .reduce((sum, r) => sum + (r.units || 1), 0);
 
     return {
       _id: reqIdStr,
@@ -74,7 +122,7 @@ export default async function HospitalTrackingPage() {
       bloodGroup: req.bloodGroup,
       urgency: req.urgency,
       requiredUnits: req.quantity,
-      fulfilledUnits: fulfilled,
+      fulfilledUnits,
       createdAt: req.createdAt
         ? new Date(req.createdAt).toISOString()
         : new Date().toISOString(),
@@ -83,4 +131,12 @@ export default async function HospitalTrackingPage() {
   });
 
   return <HospitalTrackingClient initialRequests={trackingRequests} />;
+}
+
+export default function HospitalTrackingPage() {
+  return (
+    <Suspense fallback={<GenericFallback />}>
+      <HospitalTrackingContent />
+    </Suspense>
+  );
 }

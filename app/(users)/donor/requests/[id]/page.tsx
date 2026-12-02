@@ -3,44 +3,25 @@ import { Suspense } from 'react';
 import mongoose from 'mongoose';
 import RequestDetailClient, {
   SerializedRequestData,
-} from './request-details-form';
+} from '@/app/(users)/donor/requests/[id]/request-details-form';
 import GenericFallback from '@/components/fallback';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
+import { calculateDistanceKm } from '@/lib/geo';
 import { DonationRequest } from '@/lib/models/donation-request.model';
 import { Donation } from '@/lib/models/donation.model';
 import { Donor } from '@/lib/models/donor.model';
 import '@/lib/models/hospital.model';
-import { BLOOD_COMPATIBILITY } from '@/lib/matching/blood-compatibility';
+import {
+  BLOOD_COMPATIBILITY,
+  calculateClinicalEligibility,
+} from '@/lib/matching/blood-compatibility';
 import { type BloodGroup } from '@/types/common.type';
-import { calculateClinicalEligibility } from '@/app/(users)/donor/requests/data';
 
 export const metadata: Metadata = {
   title: 'Request Details',
   description: 'View emergency blood request details and donor eligibility.',
 };
-
-function calculateHaversineDistanceKm(
-  coords1: [number, number], // [lng, lat]
-  coords2: [number, number], // [lng, lat]
-): number {
-  const [lon1, lat1] = coords1;
-  const [lon2, lat2] = coords2;
-
-  const R = 6371; // Earth's radius in kilometers
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
-}
 
 async function RequestPageContent({
   params,
@@ -127,7 +108,7 @@ async function RequestPageContent({
     hospitalCoords &&
     hospitalCoords.length === 2
   ) {
-    const km = calculateHaversineDistanceKm(
+    const km = calculateDistanceKm(
       donorCoords as [number, number],
       hospitalCoords as [number, number],
     );

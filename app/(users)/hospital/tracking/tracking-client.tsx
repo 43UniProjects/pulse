@@ -7,18 +7,22 @@ import {
   Activity,
   Droplet,
   Phone,
-  Clock,
+  Navigation,
   CheckCircle,
+  AlertTriangle,
+  Clock,
 } from 'lucide-react';
-import { RequestUrgency, RequestStatus } from '@/types/donor-request.type';
+import { RequestUrgency } from '@/types/donor-request.type';
+import { DonationStatus } from '@/types/donation.type';
 
 export interface RespondingDonorItem {
   _id: string;
   name: string;
   phone: string;
   bloodGroup: string;
-  etaMins: number | null;
-  status: RequestStatus;
+  distanceKm: number | null;
+  units: number;
+  status: DonationStatus;
 }
 
 export interface TrackingRequestItem {
@@ -30,6 +34,49 @@ export interface TrackingRequestItem {
   fulfilledUnits: number;
   createdAt: string;
   donationResponses: RespondingDonorItem[];
+}
+
+function ResponseStatusBadge({
+  status,
+  distanceKm,
+}: {
+  status: DonationStatus;
+  distanceKm: number | null;
+}) {
+  if (status === 'completed') {
+    return (
+      <div className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1 rounded-sm text-xs font-semibold">
+        <CheckCircle className="w-3.5 h-3.5" />
+        Completed
+      </div>
+    );
+  }
+
+  if (status === 'quarantined') {
+    return (
+      <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 bg-amber-500/10 border border-amber-500/20 px-3 py-1 rounded-sm text-xs font-semibold">
+        <AlertTriangle className="w-3.5 h-3.5" />
+        Quarantined
+      </div>
+    );
+  }
+
+  if (status === 'accepted' || status === 'in_transit') {
+    return (
+      <div className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-sm text-xs font-semibold font-tabular">
+        <Navigation className="w-3.5 h-3.5" />
+        Accepted
+        {distanceKm !== null ? ` · ${distanceKm.toFixed(1)} km` : ''}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1.5 text-muted-foreground bg-secondary border border-border px-3 py-1 rounded-sm text-xs font-medium capitalize">
+      <Clock className="w-3.5 h-3.5" />
+      {status.replace('_', ' ')}
+    </div>
+  );
 }
 
 export default function HospitalTrackingClient({
@@ -175,7 +222,10 @@ export default function HospitalTrackingClient({
                         >
                           <div>
                             <p className="font-semibold text-foreground">
-                              {donationResponse.name}
+                              {donationResponse.name}{' '}
+                              <span className="text-xs font-bold text-primary font-tabular">
+                                ({donationResponse.bloodGroup})
+                              </span>
                             </p>
                             <p className="text-sm text-muted-foreground flex items-center gap-1 mt-1 font-tabular">
                               <Phone className="w-3 h-3" />{' '}
@@ -184,18 +234,10 @@ export default function HospitalTrackingClient({
                           </div>
 
                           <div className="flex items-center gap-4 w-full sm:w-auto justify-between sm:justify-end">
-                            {donationResponse.status === 'pending' ||
-                            donationResponse.status === 'in_transit' ? (
-                              <div className="flex items-center gap-1.5 text-blue-600 dark:text-blue-400 bg-blue-500/10 px-3 py-1 rounded-sm text-sm font-medium font-tabular">
-                                <Clock className="w-4 h-4" />
-                                ETA: {donationResponse.etaMins ?? 15} mins
-                              </div>
-                            ) : (
-                              <div className="flex items-center gap-1.5 text-green-600 dark:text-green-400 bg-green-500/10 px-3 py-1 rounded-sm text-sm font-medium">
-                                <CheckCircle className="w-4 h-4" />
-                                Arrived
-                              </div>
-                            )}
+                            <ResponseStatusBadge
+                              status={donationResponse.status}
+                              distanceKm={donationResponse.distanceKm}
+                            />
 
                             <Link
                               href={`/hospital/tracking/${selectedRequest._id}`}

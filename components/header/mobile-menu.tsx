@@ -13,11 +13,13 @@ import {
 } from '@/components/ui/sheet';
 
 import { NAV_LINKS } from '@/types/common.type';
+import type { auth } from '@/lib/auth/config';
 import { authClient } from '@/lib/auth/client';
 
+type AppSession = typeof auth.$Infer.Session | null;
+
 interface MobileMenuProps {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  session: any | null;
+  session: AppSession;
   dashboardHref: string;
 }
 

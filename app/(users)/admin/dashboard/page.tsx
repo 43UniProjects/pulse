@@ -70,42 +70,51 @@ async function AdminDashboardContent() {
     },
   ];
 
-  const activity: { time: string; text: string }[] = [];
+  const rawActivity: { timestamp: number; time: string; text: string }[] = [];
 
   latestPendingHospitals.forEach((h) => {
-    activity.push({
-      time: h.createdAt
+    const createdDate = h.createdAt ? new Date(h.createdAt) : null;
+    rawActivity.push({
+      timestamp: createdDate ? createdDate.getTime() : 0,
+      time: createdDate
         ? new Intl.DateTimeFormat('en-GB', {
             hour: '2-digit',
             minute: '2-digit',
             day: '2-digit',
             month: 'short',
-          }).format(new Date(h.createdAt))
+          }).format(createdDate)
         : 'Recent',
       text: `${h.name} (${h.city || 'Sri Lanka'}) submitted verification documents.`,
     });
   });
 
   latestRequests.forEach((req) => {
-    activity.push({
-      time: req.createdAt
+    const createdDate = req.createdAt ? new Date(req.createdAt) : null;
+    rawActivity.push({
+      timestamp: createdDate ? createdDate.getTime() : 0,
+      time: createdDate
         ? new Intl.DateTimeFormat('en-GB', {
             hour: '2-digit',
             minute: '2-digit',
             day: '2-digit',
             month: 'short',
-          }).format(new Date(req.createdAt))
+          }).format(createdDate)
         : 'Recent',
       text: `Blood request ${req.requestId || req._id.toString()} (${req.bloodGroup}) broadcasted for ${req.hospitalName}.`,
     });
   });
 
-  if (activity.length === 0) {
-    activity.push({
-      time: 'Just now',
-      text: 'Pulse network systems operational and monitoring active requests.',
-    });
-  }
+  rawActivity.sort((a, b) => b.timestamp - a.timestamp);
+
+  const activity =
+    rawActivity.length > 0
+      ? rawActivity.map(({ time, text }) => ({ time, text }))
+      : [
+          {
+            time: 'Just now',
+            text: 'Pulse network systems operational and monitoring active requests.',
+          },
+        ];
 
   return (
     <div className="p-8">

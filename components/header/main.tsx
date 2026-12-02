@@ -21,11 +21,13 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { NAV_LINKS } from '@/types/common.type';
+import type { auth } from '@/lib/auth/config';
 import { authClient } from '@/lib/auth/client';
 
+type AppSession = typeof auth.$Infer.Session | null;
+
 interface HeaderProps {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  session?: any;
+  session?: AppSession;
 }
 
 export default function Header({ session: initialSession }: HeaderProps = {}) {
@@ -34,7 +36,10 @@ export default function Header({ session: initialSession }: HeaderProps = {}) {
 
   // Secure client-side session fetching
   const { data: clientSession } = authClient.useSession();
-  const session = clientSession !== undefined ? clientSession : initialSession;
+  const session: AppSession =
+    clientSession !== undefined
+      ? (clientSession as AppSession)
+      : (initialSession ?? null);
 
   const dashboardHref = session?.user?.role
     ? `/${session.user.role}/dashboard`
