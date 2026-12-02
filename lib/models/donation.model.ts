@@ -116,6 +116,16 @@ const DonationSchema = new Schema<IDonationDocument>(
 
 DonationSchema.index({ donorId: 1, donationDate: -1 });
 DonationSchema.index({ hospitalId: 1, status: 1 });
+DonationSchema.index(
+  { requestId: 1, donorId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ['accepted', 'completed'] },
+      requestId: { $type: 'objectId' },
+    },
+  },
+);
 
 export const Donation: Model<IDonationDocument> =
   mongoose.models.Donation ||

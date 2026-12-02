@@ -453,7 +453,7 @@ export default function DonorProfileForm({
           <SettingRow
             icon={<Mail className="w-5 h-5 text-foreground" />}
             title="Email Notifications"
-            description="Receive non-critical updates, newsletters, and appointment reminders via email."
+            description="Receive emergency blood request email alerts and recovery updates when compatible needs arise nearby."
             checked={emailAlertsEnabled}
             name="emailAlertsEnabled"
             onToggle={() => setEmailAlertsEnabled(!emailAlertsEnabled)}

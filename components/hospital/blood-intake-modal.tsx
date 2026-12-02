@@ -81,9 +81,13 @@ export default function BloodIntakeModal({
     startTransition(async () => {
       const res = await completeBloodDonation(donationId, payload);
       if (res.success) {
-        toast.success(
-          `Blood intake successfully recorded! 120-day medical lockout applied and thank-you email sent to ${donorName}.`,
-        );
+        if (res.data?.quarantined) {
+          toast.warning(res.data.message);
+        } else {
+          toast.success(
+            `Blood intake successfully recorded! 120-day medical recovery applied and thank-you email sent to ${donorName}.`,
+          );
+        }
         onClose();
         if (onSuccess) onSuccess();
       } else {

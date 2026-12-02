@@ -1,5 +1,6 @@
 'use server';
 
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { Types } from 'mongoose';
 import { revalidatePath } from 'next/cache';
@@ -29,15 +30,9 @@ const ALLOWED_RADII_KM = [5, 10, 20] as const;
 const MAX_REQUEST_ID_ATTEMPTS = 5;
 
 /**
- * Isolated emergency email recipient policy.
- *
- * PENDING TEAM CONFIRMATION:
- * `DonorSchema.emailAlertsEnabled` currently defaults to `false` (described in
- * Donor Profile as non-critical updates/reminders), whereas Issue #58 dispatches
- * emergency email alerts to matched donors. To avoid silently overriding donor
- * preferences, this filter currently respects `donor.emailAlertsEnabled === true`.
- * Update `ENFORCE_EMAIL_ALERTS_OPT_IN` in this single location once the team
- * confirms whether emergency alerts should bypass the opt-in flag.
+ * Emergency email recipient policy:
+ * `DonorSchema.emailAlertsEnabled` defaults to `true`, allowing donors to
+ * opt out from emergency email alerts in their notification preferences.
  */
 const ENFORCE_EMAIL_ALERTS_OPT_IN = true;
 
@@ -129,12 +124,8 @@ function selectEmergencyEmailRecipients(matchedDonors: MatchedDonorRecord[]): {
   return { recipients, optedOutCount };
 }
 
-function generateRequestCode(attempt: number): string {
-  if (attempt === 0) {
-    return `REQ-${Date.now().toString().slice(-6)}`;
-  }
-  const randomSuffix = Math.floor(100000 + Math.random() * 900000).toString();
-  return `REQ-${randomSuffix}`;
+function generateRequestCode(): string {
+  return `REQ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
 function isDuplicateKeyError(error: unknown): boolean {
@@ -229,7 +220,7 @@ export async function createDonationRequest(
     } | null = null;
 
     for (let attempt = 0; attempt < MAX_REQUEST_ID_ATTEMPTS; attempt += 1) {
-      const requestIdCode = generateRequestCode(attempt);
+      const requestIdCode = generateRequestCode();
       try {
         const doc = await DonationRequest.create({
           requestId: requestIdCode,

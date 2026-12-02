@@ -60,6 +60,7 @@ const DonationRequestSchema = new Schema<IDonationRequestDocument>(
       index: true,
     },
     quantity: { type: Number, required: true },
+    committedUnits: { type: Number, default: 0, min: 0 },
     urgency: {
       type: String,
       enum: REQUEST_URGENCY_LEVEL,

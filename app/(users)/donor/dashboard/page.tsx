@@ -23,6 +23,8 @@ import {
 import { PushSubscription } from '@/lib/models/push-subscription.model';
 import {
   buildNearbyRequestsNearSphereQuery,
+  calculateClinicalEligibility,
+  calculateDistanceKm,
   DEFAULT_COLOMBO_COORDS,
   ensureGeoIndexOnce,
   evaluateDonorDashboardEligibility,
@@ -30,7 +32,6 @@ import {
   normalizeGeoCoordinates,
 } from '@/lib/matching/blood-compatibility';
 import PushSubscriptionToggle from '@/components/notifications/push-subscription-toggle';
-import { calculateClinicalEligibility } from '@/app/(users)/donor/requests/data';
 import {
   DonationRequestEntity,
   REQUEST_URGENCY_LEVEL,
@@ -110,7 +111,7 @@ async function DonorDashboardContent() {
       isAvailable: true,
       liveLocationSync: false,
       smsAlertsEnabled: true,
-      emailAlertsEnabled: false,
+      emailAlertsEnabled: true,
     });
     donor = created.toObject();
   }
@@ -177,13 +178,17 @@ async function DonorDashboardContent() {
     if (d.requestId) {
       const reqIdStr = String(d.requestId);
       donationByRequestId.set(reqIdStr, d.status || '');
-      if (d.status === 'declined' || d.status === 'completed') {
+      if (
+        d.status === 'declined' ||
+        d.status === 'completed' ||
+        d.status === 'quarantined'
+      ) {
         excludedRequestIds.add(reqIdStr);
       }
     }
   }
 
-  // Also include any active request this donor has accepted
+  // Always fetch active commitments this donor has accepted so they stay visible even during availability/eligibility notices
   const acceptedCommitmentIds = Array.from(donationByRequestId.entries())
     .filter(([, status]) => status === 'accepted')
     .map(([id]) => id);
@@ -193,28 +198,90 @@ async function DonorDashboardContent() {
       ? ((await DonationRequest.find({
           _id: { $in: acceptedCommitmentIds },
           status: { $nin: ['completed', 'declined'] },
-        }).lean()) as LeanDonationRequest[])
+        })
+          .sort({ createdAt: -1 })
+          .lean()) as LeanDonationRequest[])
       : [];
 
-  // Deduplicate nearby $nearSphere matches, explicitly notified pending requests, and accepted commitments
+  const acceptedCommitmentSet = new Set(
+    acceptedRequestsRaw.map((req) => req._id.toString()),
+  );
+
+  const serializeRequestCard = (
+    req: LeanDonationRequest,
+    distanceKm: number,
+    overrideStatus?: RequestStatus,
+  ): DonationRequestEntity => ({
+    _id: req._id.toString(),
+    requestId: req.requestId,
+    hospitalId: req.hospitalId.toString(),
+    hospitalName: req.hospitalName,
+    address: req.address,
+    location: {
+      type: 'Point',
+      coordinates: normalizeGeoCoordinates(req.location?.coordinates),
+    },
+    bloodGroup: req.bloodGroup,
+    quantity: req.quantity,
+    urgency: req.urgency,
+    status: (overrideStatus ?? req.status) as RequestStatus,
+    radiusKm: req.radiusKm,
+    distance: `${distanceKm.toFixed(1)} km`,
+    notes: req.notes || '',
+    matchedDonorsCount: req.matchedDonorsCount ?? 0,
+    notifiedDonors: Array.isArray(req.notifiedDonors)
+      ? req.notifiedDonors.map((donorId) => donorId.toString())
+      : [],
+    fulfilledBy: req.fulfilledBy ? req.fulfilledBy.toString() : undefined,
+    timePosted: req.createdAt
+      ? new Intl.DateTimeFormat('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          day: '2-digit',
+          month: 'short',
+        }).format(new Date(req.createdAt))
+      : 'Recent',
+    createdAt: req.createdAt
+      ? new Date(req.createdAt).toISOString()
+      : new Date().toISOString(),
+    updatedAt: req.updatedAt
+      ? new Date(req.updatedAt).toISOString()
+      : new Date().toISOString(),
+  });
+
+  const acceptedCommitments: DonationRequestEntity[] = acceptedRequestsRaw.map(
+    (req) => {
+      const distanceKm = calculateDistanceKm(
+        donorCoordinates,
+        normalizeGeoCoordinates(req.location?.coordinates),
+      );
+      return serializeRequestCard(req, distanceKm, 'accepted');
+    },
+  );
+
+  // Deduplicate nearby $nearSphere matches and explicitly notified pending requests
   const sortedMatchedRequests = mergeAndSortNearbyRequests(
-    [...nearbyRequestsRaw, ...acceptedRequestsRaw],
+    nearbyRequestsRaw,
     notifiedRequestsRaw,
     donorCoordinates,
     10,
   );
 
-  // Filter out requests this donor already declined or completed, or created before donor registration
+  // Filter out accepted commitments (shown above), declined/completed/quarantined, or requests created before donor registration
   const donorCreatedAtTime = donor.createdAt
     ? new Date(donor.createdAt).getTime()
     : 0;
 
   const filteredMatchedRequests = sortedMatchedRequests.filter(({ req }) => {
     const reqIdStr = req._id.toString();
-    if (excludedRequestIds.has(reqIdStr)) return false;
+    if (
+      excludedRequestIds.has(reqIdStr) ||
+      acceptedCommitmentSet.has(reqIdStr)
+    ) {
+      return false;
+    }
 
-    const isAcceptedByDonor = donationByRequestId.get(reqIdStr) === 'accepted';
-    if (!isAcceptedByDonor && donorCreatedAtTime > 0 && req.createdAt) {
+    if (donorCreatedAtTime > 0 && req.createdAt) {
       const reqCreatedTime = new Date(req.createdAt).getTime();
       if (reqCreatedTime < donorCreatedAtTime) return false;
     }
@@ -222,49 +289,7 @@ async function DonorDashboardContent() {
   });
 
   const activeRequests: DonationRequestEntity[] = filteredMatchedRequests.map(
-    ({ req, distanceKm }) => {
-      const reqIdStr = req._id.toString();
-      const donorResponse = donationByRequestId.get(reqIdStr);
-      return {
-        _id: reqIdStr,
-        requestId: req.requestId,
-        hospitalId: req.hospitalId.toString(),
-        hospitalName: req.hospitalName,
-        address: req.address,
-        location: {
-          type: 'Point',
-          coordinates: normalizeGeoCoordinates(req.location?.coordinates),
-        },
-        bloodGroup: req.bloodGroup,
-        quantity: req.quantity,
-        urgency: req.urgency,
-        status: (donorResponse === 'accepted'
-          ? 'accepted'
-          : req.status) as RequestStatus,
-        radiusKm: req.radiusKm,
-        distance: `${distanceKm.toFixed(1)} km`,
-        notes: req.notes || '',
-        matchedDonorsCount: req.matchedDonorsCount ?? 0,
-        notifiedDonors: Array.isArray(req.notifiedDonors)
-          ? req.notifiedDonors.map((donorId) => donorId.toString())
-          : [],
-        fulfilledBy: req.fulfilledBy ? req.fulfilledBy.toString() : undefined,
-        timePosted: req.createdAt
-          ? new Intl.DateTimeFormat('en-GB', {
-              hour: '2-digit',
-              minute: '2-digit',
-              day: '2-digit',
-              month: 'short',
-            }).format(new Date(req.createdAt))
-          : 'Recent',
-        createdAt: req.createdAt
-          ? new Date(req.createdAt).toISOString()
-          : new Date().toISOString(),
-        updatedAt: req.updatedAt
-          ? new Date(req.updatedAt).toISOString()
-          : new Date().toISOString(),
-      };
-    },
+    ({ req, distanceKm }) => serializeRequestCard(req, distanceKm),
   );
 
   const hasPushSubscription = Boolean(pushSubscriptionExists);
@@ -390,159 +415,126 @@ async function DonorDashboardContent() {
           </div>
         </div>
 
-        {/* Right Column: Nearby Requests */}
-        <div className="lg:col-span-2">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
-              Nearby Active Emergencies
-            </h2>
-            <Link
-              href="/donor/requests"
-              className="text-xs font-medium text-primary hover:underline underline-offset-4"
-            >
-              View All
-            </Link>
-          </div>
-
-          <div className="flex flex-col gap-3">
-            {dashboardEligibility.reason === 'missing_blood_group' ? (
-              <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-3">
-                <p className="text-sm">
-                  Set your blood group in your profile to see nearby compatible
-                  emergency requests.
-                </p>
+        {/* Right Column: Active Commitments & Nearby Requests */}
+        <div className="lg:col-span-2 space-y-6">
+          {acceptedCommitments.length > 0 && (
+            <div>
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 uppercase tracking-widest">
+                  Active Commitment
+                </h2>
                 <Link
-                  href="/donor/profile"
-                  className="inline-block text-xs font-medium text-primary hover:underline underline-offset-4"
+                  href={`/donor/requests/${acceptedCommitments[0]._id}`}
+                  className="text-xs font-medium text-primary hover:underline underline-offset-4"
                 >
-                  Complete Donor Profile
+                  Directions &amp; Contact
                 </Link>
               </div>
-            ) : dashboardEligibility.reason === 'cooldown' ? (
-              <div className="bg-card border border-amber-500/30 rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-2">
-                <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 mx-auto mb-1">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <p className="text-sm font-medium text-foreground">
-                  Emergency Requests Paused During Waiting Period
-                </p>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                  For your clinical safety, you cannot respond to blood requests
-                  during the mandatory 120-day post-donation recovery interval.
-                  {dashboardEligibility.nextEligibleDate && (
-                    <>
-                      {' '}
-                      You will be eligible to donate again on{' '}
-                      <strong className="text-foreground font-tabular">
-                        {new Intl.DateTimeFormat('en-GB', {
-                          day: '2-digit',
-                          month: 'short',
-                          year: 'numeric',
-                        }).format(dashboardEligibility.nextEligibleDate)}
-                      </strong>
-                      .
-                    </>
-                  )}
-                </p>
+              <div className="flex flex-col gap-3">
+                {acceptedCommitments.map((request) => (
+                  <RequestListCard key={request._id} request={request} />
+                ))}
               </div>
-            ) : dashboardEligibility.reason === 'ineligible' ? (
-              <div className="bg-card border border-amber-500/30 rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-2">
-                <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 mx-auto mb-1">
-                  <AlertCircle className="w-5 h-5" />
-                </div>
-                <p className="text-sm font-medium text-foreground">
-                  Account Currently Marked Clinically Ineligible
-                </p>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                  Nearby emergency requests are paused until your clinical
-                  eligibility clearance is restored.
-                </p>
-              </div>
-            ) : dashboardEligibility.reason === 'unavailable' ? (
-              <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-3">
-                <p className="text-sm font-medium text-foreground">
-                  Availability Currently Paused
-                </p>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                  You are currently marked unavailable to donate. Turn
-                  availability back on in your profile to view and respond to
-                  nearby emergency requests.
-                </p>
-                <Link
-                  href="/donor/profile"
-                  className="inline-block text-xs font-medium text-primary hover:underline underline-offset-4"
-                >
-                  Update Availability in Profile
-                </Link>
-              </div>
-            ) : activeRequests.length === 0 ? (
-              <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm">
-                No compatible active emergencies within{' '}
-                <span className="font-tabular">{donorRadiusKm} km</span> right
-                now.
-              </div>
-            ) : (
-              activeRequests.map((request: DonationRequestEntity) => (
-                <Link
-                  key={request._id}
-                  href={`/donor/requests/${request._id}`}
-                  className="group block bg-card border border-border rounded-xl p-4 md:p-5 hover:border-primary/50 hover:shadow-sm transition-all relative overflow-hidden"
-                >
-                  {/* Red accent bar for critical requests */}
-                  {request.urgency === REQUEST_URGENCY_LEVEL[0] && (
-                    <div className="absolute left-0 top-0 bottom-0 w-1 bg-red-600" />
-                  )}
+            </div>
+          )}
 
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex-1 space-y-1">
-                      <div className="flex items-center gap-2 mb-1">
-                        <UrgencyBadge level={request.urgency} />
-                        <span className="text-xs font-mono text-muted-foreground uppercase tracking-wider hidden sm:inline-block">
-                          {request.requestId || request._id}
-                        </span>
-                      </div>
-                      <h3 className="font-medium text-foreground text-base group-hover:text-primary transition-colors">
-                        {request.hospitalName}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1 bg-secondary px-2 py-0.5 rounded text-foreground font-medium">
-                          <Droplet className="w-3 h-3 text-primary" />{' '}
-                          {request.bloodGroup}
-                        </span>
-                        {request.distance && (
-                          <span className="flex items-center gap-1 text-foreground font-medium font-tabular">
-                            <Navigation className="w-3 h-3 text-primary" />{' '}
-                            {request.distance}
-                          </span>
-                        )}
-                        <span className="flex items-center gap-1 hidden sm:flex">
-                          <MapPin className="w-3 h-3" />{' '}
-                          {request.address || 'Nearby'}
-                        </span>
-                        <span className="flex items-center gap-1 font-tabular">
-                          <Clock className="w-3 h-3" /> {request.timePosted}
-                        </span>
-                      </div>
-                    </div>
+          <div>
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
+                Nearby Active Emergencies
+              </h2>
+              <Link
+                href="/donor/requests"
+                className="text-xs font-medium text-primary hover:underline underline-offset-4"
+              >
+                View All
+              </Link>
+            </div>
 
-                    <div className="shrink-0 flex flex-col items-end gap-1">
-                      {request.status === 'accepted' ? (
-                        <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                          Accepted — En Route
-                        </span>
-                      ) : (
-                        <div className="hidden sm:flex items-center text-xs font-medium text-muted-foreground group-hover:text-primary transition-colors">
-                          Respond
-                          <ChevronRight className="w-4 h-4 ml-1" />
-                        </div>
-                      )}
-                      {/* Mobile arrow */}
-                      <ChevronRight className="w-5 h-5 text-muted-foreground sm:hidden" />
-                    </div>
+            <div className="flex flex-col gap-3">
+              {dashboardEligibility.reason === 'missing_blood_group' ? (
+                <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-3">
+                  <p className="text-sm">
+                    Set your blood group in your profile to see nearby
+                    compatible emergency requests.
+                  </p>
+                  <Link
+                    href="/donor/profile"
+                    className="inline-block text-xs font-medium text-primary hover:underline underline-offset-4"
+                  >
+                    Complete Donor Profile
+                  </Link>
+                </div>
+              ) : dashboardEligibility.reason === 'cooldown' ? (
+                <div className="bg-card border border-amber-500/30 rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-2">
+                  <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 mx-auto mb-1">
+                    <Clock className="w-5 h-5" />
                   </div>
-                </Link>
-              ))
-            )}
+                  <p className="text-sm font-medium text-foreground">
+                    Emergency Requests Paused During Waiting Period
+                  </p>
+                  <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+                    For your clinical safety, you cannot respond to blood
+                    requests during the mandatory 120-day post-donation recovery
+                    interval.
+                    {dashboardEligibility.nextEligibleDate && (
+                      <>
+                        {' '}
+                        You will be eligible to donate again on{' '}
+                        <strong className="text-foreground font-tabular">
+                          {new Intl.DateTimeFormat('en-GB', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric',
+                          }).format(dashboardEligibility.nextEligibleDate)}
+                        </strong>
+                        .
+                      </>
+                    )}
+                  </p>
+                </div>
+              ) : dashboardEligibility.reason === 'ineligible' ? (
+                <div className="bg-card border border-amber-500/30 rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-2">
+                  <div className="inline-flex items-center justify-center w-10 h-10 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 mx-auto mb-1">
+                    <AlertCircle className="w-5 h-5" />
+                  </div>
+                  <p className="text-sm font-medium text-foreground">
+                    Account Currently Marked Clinically Ineligible
+                  </p>
+                  <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+                    Nearby emergency requests are paused until your clinical
+                    eligibility clearance is restored.
+                  </p>
+                </div>
+              ) : dashboardEligibility.reason === 'unavailable' ? (
+                <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm space-y-3">
+                  <p className="text-sm font-medium text-foreground">
+                    Availability Currently Paused
+                  </p>
+                  <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
+                    You are currently marked unavailable to donate. Turn
+                    availability back on in your profile to view and respond to
+                    nearby emergency requests.
+                  </p>
+                  <Link
+                    href="/donor/profile"
+                    className="inline-block text-xs font-medium text-primary hover:underline underline-offset-4"
+                  >
+                    Update Availability in Profile
+                  </Link>
+                </div>
+              ) : activeRequests.length === 0 ? (
+                <div className="bg-card border border-border rounded-xl p-8 text-center text-muted-foreground shadow-sm">
+                  No compatible active emergencies within{' '}
+                  <span className="font-tabular">{donorRadiusKm} km</span> right
+                  now.
+                </div>
+              ) : (
+                activeRequests.map((request: DonationRequestEntity) => (
+                  <RequestListCard key={request._id} request={request} />
+                ))
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -558,7 +550,67 @@ export default function DonorDashboard() {
   );
 }
 
-// --- Helper Component ---
+// --- Helper Components ---
+
+function RequestListCard({ request }: { request: DonationRequestEntity }) {
+  return (
+    <Link
+      href={`/donor/requests/${request._id}`}
+      className="group block bg-card border border-border rounded-xl p-4 md:p-5 hover:border-primary/50 hover:shadow-sm transition-all relative overflow-hidden"
+    >
+      {/* Red accent bar for critical requests */}
+      {request.urgency === REQUEST_URGENCY_LEVEL[0] && (
+        <div className="absolute left-0 top-0 bottom-0 w-1 bg-red-600" />
+      )}
+
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex-1 space-y-1">
+          <div className="flex items-center gap-2 mb-1">
+            <UrgencyBadge level={request.urgency} />
+            <span className="text-xs font-mono text-muted-foreground uppercase tracking-wider hidden sm:inline-block">
+              {request.requestId || request._id}
+            </span>
+          </div>
+          <h3 className="font-medium text-foreground text-base group-hover:text-primary transition-colors">
+            {request.hospitalName}
+          </h3>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1 bg-secondary px-2 py-0.5 rounded text-foreground font-medium">
+              <Droplet className="w-3 h-3 text-primary" /> {request.bloodGroup}
+            </span>
+            {request.distance && (
+              <span className="flex items-center gap-1 text-foreground font-medium font-tabular">
+                <Navigation className="w-3 h-3 text-primary" />{' '}
+                {request.distance}
+              </span>
+            )}
+            <span className="flex items-center gap-1 hidden sm:flex">
+              <MapPin className="w-3 h-3" /> {request.address || 'Nearby'}
+            </span>
+            <span className="flex items-center gap-1 font-tabular">
+              <Clock className="w-3 h-3" /> {request.timePosted}
+            </span>
+          </div>
+        </div>
+
+        <div className="shrink-0 flex flex-col items-end gap-1">
+          {request.status === 'accepted' ? (
+            <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+              Accepted — En Route
+            </span>
+          ) : (
+            <div className="hidden sm:flex items-center text-xs font-medium text-muted-foreground group-hover:text-primary transition-colors">
+              Respond
+              <ChevronRight className="w-4 h-4 ml-1" />
+            </div>
+          )}
+          {/* Mobile arrow */}
+          <ChevronRight className="w-5 h-5 text-muted-foreground sm:hidden" />
+        </div>
+      </div>
+    </Link>
+  );
+}
 
 function UrgencyBadge({ level }: { level?: string }) {
   if (level === REQUEST_URGENCY_LEVEL[0]) {

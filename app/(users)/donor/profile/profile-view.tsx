@@ -10,6 +10,7 @@ import {
   Edit3,
 } from 'lucide-react';
 import { DonorEntity } from '@/types/donor.type';
+import { calculateClinicalEligibility } from '@/lib/matching/blood-compatibility';
 
 export default function DonorProfileView({
   donor,
@@ -22,6 +23,8 @@ export default function DonorProfileView({
   completedDonations: number;
   onEdit: () => void;
 }) {
+  const isClinicallyEligible = calculateClinicalEligibility(donor);
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -116,10 +119,17 @@ export default function DonorProfileView({
                 <p className="text-xs font-medium text-muted-foreground mb-1">
                   Account Status
                 </p>
-                <p className="text-sm font-medium text-primary flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  Verified
-                </p>
+                {donor.isEligible ? (
+                  <p className="text-sm font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    Verified
+                  </p>
+                ) : (
+                  <p className="text-sm font-medium text-amber-600 dark:text-amber-400 flex items-center gap-1.5">
+                    <Clock className="w-4 h-4" />
+                    Pending Verification
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -129,9 +139,10 @@ export default function DonorProfileView({
         <div className="space-y-6">
           {/* Eligibility Card */}
           <div className="bg-card border border-border rounded-xl p-6 shadow-sm relative overflow-hidden">
-            {/* Green accent line based on eligibility/availability */}
             <div
-              className={`absolute top-0 left-0 right-0 h-1.5 ${donor.isAvailable ? 'bg-primary' : 'bg-yellow-500'}`}
+              className={`absolute top-0 left-0 right-0 h-1.5 ${
+                isClinicallyEligible ? 'bg-primary' : 'bg-yellow-500'
+              }`}
             />
 
             <h3 className="text-sm font-semibold uppercase tracking-widest text-muted-foreground mb-4 mt-1">
@@ -140,20 +151,28 @@ export default function DonorProfileView({
 
             <div className="flex items-center gap-3 mb-4">
               <div
-                className={`p-2.5 rounded-full ${donor.isAvailable ? 'bg-primary/10 text-primary' : 'bg-yellow-500/10 text-yellow-600'}`}
+                className={`p-2.5 rounded-full ${
+                  isClinicallyEligible
+                    ? 'bg-primary/10 text-primary'
+                    : 'bg-yellow-500/10 text-yellow-600 dark:text-yellow-400'
+                }`}
               >
                 <Activity className="w-5 h-5" />
               </div>
               <div>
                 <p className="text-lg font-semibold text-foreground">
-                  {donor.isAvailable
+                  {isClinicallyEligible
                     ? 'Eligible to Donate'
-                    : 'Currently Unavailable'}
+                    : !donor.isEligible
+                      ? 'Pending Verification'
+                      : 'In Recovery Period'}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  {donor.isAvailable
+                  {isClinicallyEligible
                     ? '4-month waiting period cleared'
-                    : 'Suspended from emergency dispatch'}
+                    : !donor.isEligible
+                      ? 'Hospital health verification required'
+                      : '120-day post-donation rest active'}
                 </p>
               </div>
             </div>
