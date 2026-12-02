@@ -302,7 +302,9 @@ pulse/
 |-- lib/                                      # Core infrastructure, auth, database, and models
 |   |-- __tests__/                            # Vitest unit test suites
 |   |   |-- blood-compatibility.test.ts       # Compatibility matrix, 120-day cooldown & merge tests
+|   |   |-- fulfillment.test.ts               # Atomic reservation, quarantine & completion tests
 |   |   |-- geo.test.ts                       # Haversine distance, schema & sync threshold tests
+|   |   |-- notifications.test.ts             # Push & emergency email dispatcher tests
 |   |   `-- schemas.test.ts                   # Auth & contact Zod schema validation tests
 |   |-- auth/
 |   |   |-- config.ts                         # Better Auth server instance, hooks & MongoDB adapter
@@ -356,7 +358,7 @@ pulse/
 |       `-- favicon.ico                       # Browser favicon
 |
 |-- tests/                                    # Canonical Playwright end-to-end test directory
-|   `-- example.spec.ts
+|   `-- smoke.spec.ts                         # End-to-end smoke checks for routes, RBAC & health
 |
 |-- .github/
 |   `-- workflows/
