@@ -17,7 +17,9 @@ When every minute counts, hospitals often rely on scattered, unverified, and out
 - **Emergency Request Broadcasting & Alerts:** Instant email/SMS alert workflows to matching donors with live fulfillment tracking on the hospital dashboard.
 - **Location-Based Donor Search:** Utilizes GeoJSON `Point` coordinates and MongoDB `2dsphere` geospatial indexes to filter donors within an adjustable radius (e.g., 5–20 km), prioritizing proximity.
 - **Medical Eligibility Engine:** Automatically excludes donors who have donated within the last 4 months (120 days), ensuring donor and patient safety.
-- **Role-Based Access Control & Token Verification:** Session-based authentication via Better Auth with mandatory cryptographic email verification links and tailored workspaces for Hospitals, Donors, and Admins.
+- **Role-Based Access Control & Account Lifecycle:** Session-based authentication via Better Auth with cryptographic email verification, strict server-side role enforcement (`donor` / `hospital` public signup), admin suspension (`isActive`), and decoupled profile onboarding (`profileCompleted`).
+
+- **Clinical Safety & Atomic Fulfillment:** Enforces a 120-day recovery cooldown based on `lastDonationDate`, quarantines reactive viral screenings, and uses atomic `committedUnits` capacity reservations to prevent overbooking during concurrent responses.
 
 ## 🛠 Architecture & Tech Stack
 
@@ -26,7 +28,7 @@ This project is built using modern full-stack tooling and optimized for high-per
 - **Runtime & Package Manager:** **Bun** (`v1.x+`) for fast dependency management, script execution, and standalone production builds.
 - **Framework & Frontend:** **Next.js 16** (`^16.3.6`, App Router, `cacheComponents: true`, Turbopack) with **React 19** (`^19.3.0`) and **TypeScript 5** (`^5.6.0`).
 - **UI & Styling:** **Tailwind CSS v4** (`@tailwindcss/postcss`), **`@base-ui/react`** (`^1.8.0`), **`next-themes`**, **`lucide-react`**, and **`sonner`** for toast notifications.
-- **Backend & Server Logic:** Next.js **Server Actions** (`actions/`) and **App Router Route Handlers** (`app/api/auth/[...all]/route.ts`).
+- **Backend & Server Logic:** Next.js **Server Actions** (`actions/`) and **App Router Route Handlers** (`app/api/auth/[...all]/route.ts`, `app/api/health/route.ts`).
 - **Database & ODM:** **MongoDB** (`mongodb@^7.7.0`) and **Mongoose 9** (`mongoose@^9.10.3`) utilizing document schemas and `2dsphere` geospatial indexing.
 - **Authentication & Mail:** **Better Auth** (`better-auth@^1.7.7` with `@better-auth/mongo-adapter` and `nextCookies()`) paired with **Nodemailer** (`nodemailer@^10.1.0`) for SMTP email verification.
 - **Schema Validation:** **Zod v4** (`zod@^4.6.5`) for client and server payload validation.
@@ -165,25 +167,29 @@ _(Note: Ensure your local dev server is running before executing E2E tests, or c
 ```text
 pulse/
 |-- actions/                                  # Next.js Server Actions
-|   |-- admin.actions.ts                      # Admin profile update server action
+|   |-- admin.actions.ts                      # Admin profile, hospital verification & user status actions
 |   |-- donor.actions.ts                      # Donor profile & preferences server action
-|   `-- hospital.actions.ts                   # Hospital facility profile server action
+|   |-- fulfillment.actions.ts                # Atomic accept, decline, intake & quarantine actions
+|   |-- hospital.actions.ts                   # Hospital facility profile & donor verification actions
+|   |-- location.actions.ts                   # Live GPS geolocation sync server action
+|   |-- push.actions.ts                       # Web Push subscription management actions
+|   `-- request.actions.ts                    # Geospatial emergency request broadcast & alert pipeline
 |
 |-- app/                                      # Next.js 16 App Router application
 |   |-- layout.tsx                            # Root layout, metadata, Geist fonts, ThemeProvider, Toaster
-|   |-- page.tsx                              # Session-aware public landing page
+|   |-- page.tsx                              # Suspense-wrapped session-aware public landing page
 |   |-- globals.css                           # Tailwind CSS v4 @theme tokens & light/dark variables
 |   |-- loading.tsx                           # Global loading UI
 |   |-- not-found.tsx                         # Global 404 page
+|   |-- unauthorized/page.tsx                 # Error 403 / Account Suspended page
 |   |
 |   |-- api/
-|   |   `-- auth/
-|   |       `-- [...all]/
-|   |           `-- route.ts                  # Better Auth Next.js catch-all route handler
+|   |   |-- auth/[...all]/route.ts            # Better Auth Next.js catch-all route handler
+|   |   `-- health/route.ts                   # Runtime MongoDB healthcheck endpoint
 |   |
 |   |-- contact/
 |   |   |-- page.tsx                          # 24/7 contact page & session prefill wrapper
-|   |   |-- contact-form.tsx                  # Client contact form with validation
+|   |   |-- contact-form.tsx                  # Client contact form with department validation
 |   |   |-- actions.ts                        # Server action for submitting contact tickets
 |   |   |-- data.ts                           # Mongoose Contact persistence helper
 |   |   `-- schema.ts                         # Zod v4 contact form schema
@@ -204,7 +210,7 @@ pulse/
 |   |   |   `-- auth.schema.ts                # Zod v4 login, register, password, and username schemas
 |   |   |-- login/
 |   |   |   |-- page.tsx                      # Login page shell and metadata
-|   |   |   `-- login-form.tsx                # Better Auth email sign-in & verified toast handler
+|   |   |   `-- login-form.tsx                # Better Auth email sign-in, suspension & onboarding router
 |   |   |-- register/
 |   |   |   |-- page.tsx                      # Registration page shell
 |   |   |   |-- register-form.tsx             # Donor/Hospital registration synced with ?type= query
@@ -217,28 +223,27 @@ pulse/
 |       |-- admin/
 |       |   |-- layout.tsx                    # Admin workspace layout & sidebar navigation
 |       |   |-- dashboard/
-|       |   |   `-- page.tsx                  # Admin metrics, quick actions, and recent activity
+|       |   |   `-- page.tsx                  # Admin metrics, quick actions, and chronological activity
 |       |   |-- faqs/
-|       |   |   |-- page.tsx                  # Server-rendered FAQ management list
+|       |   |   |-- page.tsx                  # Guarded FAQ management list
 |       |   |   |-- faq-client.tsx            # Add, edit, and delete FAQ modal UI
-|       |   |   `-- actions.ts                # Server actions for FAQ CRUD operations
+|       |   |   `-- actions.ts                # Guarded & Zod-validated FAQ CRUD actions
 |       |   |-- manage-users/
 |       |   |   |-- layout.tsx                # Page metadata
-|       |   |   `-- page.tsx                  # User search, role filtering, and status controls
+|       |   |   `-- page.tsx                  # User search, role filtering, and suspension controls
 |       |   |-- profile/
 |       |   |   |-- page.tsx                  # Admin profile server page
 |       |   |   |-- admin-profile-client.tsx  # View/edit mode toggle controller
 |       |   |   |-- admin-profile-view.tsx    # Admin identity and activity overview
-|       |   |   |-- admin-profile-form.tsx    # Admin profile edit form
-|       |   |   `-- data.ts                   # Admin profile data fetcher
+|       |   |   `-- admin-profile-form.tsx    # Admin profile edit form (locked email)
 |       |   `-- verify-hospitals/
 |       |       |-- layout.tsx                # Page metadata
 |       |       `-- page.tsx                  # Hospital approval and rejection workflow
 |       |
 |       |-- donor/
-|       |   |-- layout.tsx                    # Donor workspace layout & sidebar navigation
+|       |   |-- layout.tsx                    # Donor workspace layout & onboarding lock
 |       |   |-- dashboard/
-|       |   |   `-- page.tsx                  # Clinical eligibility status and nearby emergencies
+|       |   |   `-- page.tsx                  # Active commitments, eligibility, and nearby emergencies
 |       |   |-- profile/
 |       |   |   |-- layout.tsx                # Page metadata
 |       |   |   |-- page.tsx                  # Donor profile and donation stats server page
@@ -247,19 +252,19 @@ pulse/
 |       |   |   `-- profile-form.tsx          # Donor dispatch radius, alerts, and info form
 |       |   `-- requests/
 |       |       |-- page.tsx                  # Active requests and donation history tabs
-|       |       |-- data.ts                   # Donor requests and donation history data layer
+|       |       |-- data.ts                   # Geospatial donor requests and history data layer
 |       |       `-- [id]/
 |       |           |-- page.tsx              # Suspense wrapper for dynamic request route
 |       |           `-- request-details-form.tsx
 |       |                                     # Request details and accept/decline controls
 |       |
 |       `-- hospital/
-|           |-- layout.tsx                    # Hospital workspace layout & sidebar navigation
+|           |-- layout.tsx                    # Hospital workspace layout, Live Tracking & onboarding lock
 |           |-- dashboard/
 |           |   `-- page.tsx                  # Hospital blood requests overview and tracking links
 |           |-- donors/
 |           |   |-- layout.tsx                # Page metadata
-|           |   `-- page.tsx                  # Registered donor directory and verification filters
+|           |   `-- page.tsx                  # Verified-only registered donor directory
 |           |-- post-request/
 |           |   |-- layout.tsx                # Page metadata
 |           |   `-- page.tsx                  # Emergency blood request broadcast form
@@ -268,10 +273,10 @@ pulse/
 |           |   |-- hospital-profile-client.tsx
 |           |   |                             # View/edit mode toggle controller
 |           |   |-- hospital-profile-view.tsx # Facility details, status, and coordinator view
-|           |   |-- hospital-profile-form.tsx # Facility and coordinator edit form
-|           |   `-- data.ts                   # Hospital profile data fetcher
+|           |   `-- hospital-profile-form.tsx # Facility and coordinator edit form
 |           `-- tracking/
 |               |-- page.tsx                  # Multi-request live emergency tracking view
+|               |-- tracking-client.tsx       # Real-time active tracking UI
 |               `-- [id]/
 |                   |-- layout.tsx            # Page metadata
 |                   |-- page.tsx              # Resolves tracking request ID
@@ -279,23 +284,37 @@ pulse/
 |
 |-- components/                               # Reusable UI components
 |   |-- header/
-|   |   |-- main.tsx                          # Session-aware sticky header and theme toggle
+|   |   |-- main.tsx                          # Typed session-aware sticky header and theme toggle
 |   |   `-- mobile-menu.tsx                   # Slide-out mobile navigation drawer
+|   |-- hospital/
+|   |   `-- blood-intake-modal.tsx            # Clinical collection intake & screening modal
+|   |-- notifications/
+|   |   `-- push-subscription-toggle.tsx      # Browser Web Push notification switch
 |   |-- ui/
 |   |   |-- button.tsx                        # @base-ui/react Button primitive with CVA variants
+|   |   |-- dropdown-menu.tsx                 # @base-ui/react DropdownMenu primitives
 |   |   `-- sheet.tsx                         # @base-ui/react Dialog/Sheet drawer primitives
 |   |-- users/
 |   |   `-- dashboard-sidebar.tsx             # Responsive role sidebar with Better Auth logout
-|   |-- Footer.tsx                            # Global footer branding and legal links
+|   |-- footer.tsx                            # Global footer branding and legal links
 |   `-- fallback.tsx                          # Reusable Suspense loading fallback
 |
 |-- lib/                                      # Core infrastructure, auth, database, and models
+|   |-- __tests__/                            # Vitest unit test suites
+|   |   |-- blood-compatibility.test.ts       # Compatibility matrix, 120-day cooldown & merge tests
+|   |   |-- geo.test.ts                       # Haversine distance, schema & sync threshold tests
+|   |   `-- schemas.test.ts                   # Auth & contact Zod schema validation tests
 |   |-- auth/
-|   |   |-- config.ts                         # Better Auth server instance & MongoDB adapter
-|   |   `-- client.ts                         # Better Auth React client with inferred user fields
+|   |   |-- config.ts                         # Better Auth server instance, hooks & MongoDB adapter
+|   |   |-- client.ts                         # Better Auth React client with inferred user fields
+|   |   `-- guard.ts                          # Live MongoDB role, suspension & onboarding guard
 |   |-- db/
 |   |   |-- config.ts                         # MongoDB URI builder with Docker Secrets support
 |   |   `-- connect.ts                        # Cached Mongoose connection singleton
+|   |-- location/
+|   |   `-- profile-location.ts               # GPS capture verification helper
+|   |-- matching/
+|   |   `-- blood-compatibility.ts            # Blood matrix, eligibility & $nearSphere helpers
 |   |-- models/
 |   |   |-- admin.model.ts                    # Admin Mongoose schema
 |   |   |-- common.models.ts                  # Shared GeoJSON PointSchema
@@ -305,18 +324,28 @@ pulse/
 |   |   |-- donor.model.ts                    # Donor schema with 2dsphere & eligibility indexes
 |   |   |-- faq.model.ts                      # FAQ Mongoose schema
 |   |   |-- hospital.model.ts                 # Hospital & Coordinator schema with 2dsphere index
+|   |   |-- push-subscription.model.ts        # Web Push subscription schema
 |   |   `-- user.model.ts                     # Base User Mongoose schema
-|   |-- mail.ts                               # Nodemailer transporter & HTML verification email
-|   `-- utils.ts                              # Class name merging helper
+|   |-- notifications/
+|   |   |-- email-alert.ts                    # Emergency email alert dispatcher
+|   |   `-- push-alert.ts                     # Web Push notification dispatcher
+|   |-- geo.ts                                # Consolidated Haversine & coordinate validation helpers
+|   |-- mail.ts                               # Nodemailer transporter & sanitized HTML emails
+|   `-- utils.ts                              # cn() class merger and escapeHtml() sanitizer
+|
+|-- scripts/
+|   `-- seed-admin.ts                         # Idempotent Better Auth admin account seeder
 |
 |-- types/                                    # Shared TypeScript interfaces and literal enums
 |   |-- admin.type.ts                         # AdminEntity, ADMIN_ROLES, ADMIN_STATUS
 |   |-- common.type.ts                        # IGeoPoint, BLOOD_GROUPS, NAV_LINKS
-|   |-- contact.type.ts                       # ContactEntity, CONTACT_STATUS, CONTACT_TARGET
+|   |-- contact.type.ts                       # ContactEntity, CONTACT_STATUS, CONTACT_TARGET, CONTACT_DEPARTMENT
 |   |-- donation.type.ts                      # DonationEntity, DONATION_STATUS, SCREENING_STATUS
 |   |-- donor-request.type.ts                 # DonationRequestEntity, urgency & status enums
 |   |-- donor.type.ts                         # DonorEntity interface
 |   |-- hospital.type.ts                      # HospitalEntity, HOSPITAL_TYPE, VERIFICATION_STATUS
+|   |-- location.type.ts                      # Location coordinate & action response types
+|   |-- push-subscription.type.ts             # Serialized Web Push subscription types
 |   `-- user.type.ts                          # UserEntity, USER_ROLE
 |
 |-- public/                                   # Static assets
@@ -326,10 +355,7 @@ pulse/
 |   `-- logo/
 |       `-- favicon.ico                       # Browser favicon
 |
-|-- tests/                                    # Unit/component test directory
-|   `-- example.spec.ts
-|
-|-- e2e/                                      # Playwright end-to-end test directory
+|-- tests/                                    # Canonical Playwright end-to-end test directory
 |   `-- example.spec.ts
 |
 |-- .github/
