@@ -17,12 +17,16 @@ export const locationCoordSchema = z.object({
 });
 
 const EARTH_RADIUS_METERS = 6371e3;
+const EARTH_RADIUS_KM = 6371;
 
 function toRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }
 
-export function calculateHaversineDistance(
+/**
+ * Computes great-circle Haversine distance in meters between two latitude/longitude objects.
+ */
+export function calculateHaversineDistanceMeters(
   coord1: ILocationCoordinates,
   coord2: ILocationCoordinates,
 ): number {
@@ -43,6 +47,34 @@ export function calculateHaversineDistance(
   return EARTH_RADIUS_METERS * c;
 }
 
+export const calculateHaversineDistance = calculateHaversineDistanceMeters;
+
+/**
+ * Computes spherical great-circle distance in kilometers between two GeoJSON coordinates
+ * strictly ordered as `[longitude, latitude]`, rounded to 1 decimal place.
+ */
+export function calculateDistanceKm(
+  from: [number, number],
+  to: [number, number],
+): number {
+  const [fromLng, fromLat] = from;
+  const [toLng, toLat] = to;
+
+  const deltaLat = toRadians(toLat - fromLat);
+  const deltaLng = toRadians(toLng - fromLng);
+  const lat1 = toRadians(fromLat);
+  const lat2 = toRadians(toLat);
+
+  const a =
+    Math.sin(deltaLat / 2) ** 2 +
+    Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
+
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const distanceKm = EARTH_RADIUS_KM * c;
+
+  return Math.round(distanceKm * 10) / 10;
+}
+
 export function shouldSyncLocation(
   currentCoords: ILocationCoordinates,
   lastSyncedCoords: ILocationCoordinates | null,
@@ -54,7 +86,10 @@ export function shouldSyncLocation(
     return true;
   }
 
-  const distance = calculateHaversineDistance(currentCoords, lastSyncedCoords);
+  const distance = calculateHaversineDistanceMeters(
+    currentCoords,
+    lastSyncedCoords,
+  );
   if (distance >= distanceThresholdMeters) {
     return true;
   }

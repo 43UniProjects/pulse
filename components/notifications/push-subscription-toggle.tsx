@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Switch } from '@base-ui/react/switch';
-import { cn } from 'cn';
+import { cn } from '@/lib/utils';
 import { AlertCircle, Bell, BellOff, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
