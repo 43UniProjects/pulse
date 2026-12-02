@@ -17,8 +17,12 @@ if (!cached) {
 }
 
 export async function connectToDatabase() {
-  if (cached.conn) {
+  if (cached.conn && cached.conn.readyState === 1) {
     return cached.conn;
+  }
+
+  if (cached.conn && cached.conn.readyState !== 1) {
+    cached.conn = null;
   }
 
   if (!cached.promise) {
@@ -34,10 +38,14 @@ export async function connectToDatabase() {
       });
   }
 
+  const pendingPromise = cached.promise;
+
   try {
-    cached.conn = await cached.promise;
+    cached.conn = await pendingPromise;
   } catch (e) {
-    cached.promise = null;
+    if (cached.promise === pendingPromise) {
+      cached.promise = null;
+    }
     throw e;
   }
 

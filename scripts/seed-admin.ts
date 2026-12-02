@@ -6,11 +6,18 @@ import { User } from '@/lib/models/user.model';
 import { Admin } from '@/lib/models/admin.model';
 import { ADMIN_ROLES, type AdminEntity } from '@/types/admin.type';
 
-const ADMIN_EMAIL = (process.env.SEED_ADMIN_EMAIL ?? 'dimixo6599@anonmart.com')
-  .toLowerCase()
-  .trim();
+const rawAdminEmail = process.env.SEED_ADMIN_EMAIL?.trim();
+const rawAdminPassword = process.env.SEED_ADMIN_PASSWORD;
+
+if (!rawAdminEmail || !rawAdminPassword) {
+  throw new Error(
+    'SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD environment variables are required.',
+  );
+}
+
+const ADMIN_EMAIL = rawAdminEmail.toLowerCase();
 // Meets passwordSchema rules (8+ chars, upper, lower, number, special char)
-const ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? 'Admin@1234';
+const ADMIN_PASSWORD = rawAdminPassword;
 const ADMIN_USERNAME = process.env.SEED_ADMIN_USERNAME ?? 'pulse_admin';
 const ADMIN_FULL_NAME =
   process.env.SEED_ADMIN_FULL_NAME ?? 'Pulse System Admin';
@@ -27,7 +34,7 @@ function resolveAdminRole(): AdminEntity['role'] {
 
   // Prefer a super/system admin role if defined in ADMIN_ROLES, otherwise first role
   const preferred = validRoles.find((r) =>
-    ['super_admin', 'system_admin', 'admin'].includes(r),
+    ['superadmin', 'super_admin', 'system_admin', 'admin'].includes(r),
   );
 
   return (preferred ?? validRoles[0]) as AdminEntity['role'];
@@ -125,7 +132,6 @@ async function seedAdmin() {
   console.log('Admin account seeded successfully:');
   console.log(`  User/Admin _id : ${user._id.toString()}`);
   console.log(`  Email          : ${ADMIN_EMAIL}`);
-  console.log(`  Password       : ${ADMIN_PASSWORD}`);
   console.log(`  Admin Role     : ${adminSubRole}`);
 }
 

@@ -1,16 +1,35 @@
 'use client';
 
-import { Suspense } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ShieldAlert, ArrowLeft, Home, LogIn } from 'lucide-react';
 import Header from '@/components/header/main';
 import Footer from '@/components/footer';
 import GenericFallback from '@/components/fallback';
+import { authClient } from '@/lib/auth/client';
 
 function UnauthorizedContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const isSuspended = searchParams.get('reason') === 'suspended';
+  const [isSwitchingAccount, setIsSwitchingAccount] = useState(false);
+
+  const handleSwitchAccount = async () => {
+    if (isSwitchingAccount) return;
+    setIsSwitchingAccount(true);
+    try {
+      await authClient.signOut();
+    } catch (error) {
+      console.error(
+        '[Unauthorized] Failed to sign out before switching account:',
+        error,
+      );
+    } finally {
+      router.push('/login?logged_out=true');
+      router.refresh();
+    }
+  };
 
   return (
     <div className="relative z-10 w-full max-w-md bg-card border border-border rounded-xl p-8 shadow-sm text-center">
@@ -52,16 +71,19 @@ function UnauthorizedContent() {
             Contact Support
           </Link>
         ) : (
-          <Link
-            href="/login"
-            className="w-full sm:w-auto inline-flex items-center justify-center h-10 px-4 rounded-md bg-secondary border border-border text-foreground text-sm font-medium hover:bg-secondary/80 transition-colors"
+          <button
+            type="button"
+            disabled={isSwitchingAccount}
+            onClick={handleSwitchAccount}
+            className="w-full sm:w-auto inline-flex items-center justify-center h-10 px-4 rounded-md bg-secondary border border-border text-foreground text-sm font-medium hover:bg-secondary/80 transition-colors disabled:opacity-50"
           >
             <LogIn className="w-4 h-4 mr-2" />
-            Switch Account
-          </Link>
+            {isSwitchingAccount ? 'Signing out...' : 'Switch Account'}
+          </button>
         )}
 
         <button
+          type="button"
           onClick={() => window.history.back()}
           className="w-full sm:w-auto inline-flex items-center justify-center h-10 px-4 rounded-md bg-background border border-border text-muted-foreground hover:text-foreground text-sm font-medium hover:bg-secondary/60 transition-colors"
         >
