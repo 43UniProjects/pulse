@@ -22,27 +22,36 @@ export async function validateRoleAccess(
     redirect('/unauthorized');
   }
 
-  // 3. Always sync live activation status from MongoDB for donor/hospital so layouts & routes never use stale session cookies
-  if (session.user.role !== 'admin') {
-    await connectToDatabase();
-    const dbUser = await User.findById(session.user.id)
-      .select('isActive name')
-      .lean();
-    const isActuallyActive = Boolean(dbUser?.isActive);
+  // 3. Always sync live suspension and onboarding status from MongoDB for all roles
+  await connectToDatabase();
+  const dbUser = await User.findById(session.user.id)
+    .select('isActive profileCompleted name')
+    .lean();
 
-    if (!options?.allowInactive && !isActuallyActive) {
-      redirect(`/${session.user.role}/profile?setup=true`);
-    }
+  const isSuspended = dbUser?.isActive === false;
+  const hasCompletedProfile = Boolean(
+    dbUser?.profileCompleted ?? dbUser?.isActive,
+  );
 
-    return {
-      ...session,
-      user: {
-        ...session.user,
-        isActive: isActuallyActive,
-        name: dbUser?.name || session.user.name,
-      },
-    };
+  if (isSuspended) {
+    redirect('/unauthorized?reason=suspended');
   }
 
-  return session;
+  if (
+    (session.user.role === 'donor' || session.user.role === 'hospital') &&
+    !options?.allowInactive &&
+    !hasCompletedProfile
+  ) {
+    redirect(`/${session.user.role}/profile?setup=true`);
+  }
+
+  return {
+    ...session,
+    user: {
+      ...session.user,
+      isActive: !isSuspended,
+      profileCompleted: hasCompletedProfile,
+      name: dbUser?.name || session.user.name,
+    },
+  };
 }

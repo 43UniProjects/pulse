@@ -67,7 +67,6 @@ function RegisterFormContent() {
       password,
       name: username,
       role: role,
-      isActive: false,
     });
 
     if (error) {

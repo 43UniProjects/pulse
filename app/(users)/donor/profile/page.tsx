@@ -66,7 +66,7 @@ async function DonorProfileContent() {
         liveLocationSync: false,
         lastLocationUpdatedAt: null,
         smsAlertsEnabled: true,
-        emailAlertsEnabled: false,
+        emailAlertsEnabled: true,
         history: [],
       };
 
@@ -75,7 +75,7 @@ async function DonorProfileContent() {
       initialData={serializedDonor}
       historyCount={history.length}
       completedDonations={completedDonations}
-      isAccountActive={Boolean(session.user.isActive)}
+      isAccountActive={Boolean(session.user.profileCompleted)}
     />
   );
 }

@@ -4,6 +4,7 @@ import { headers } from 'next/headers';
 import { auth } from '@/lib/auth/config';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
+import { User } from '@/lib/models/user.model';
 import { locationCoordSchema } from '@/lib/geo';
 import {
   ILocationActionResponse,
@@ -38,9 +39,27 @@ export async function syncDonorLocation(
     };
   }
 
-  // 3. Persist GeoJSON coordinates into MongoDB
+  // 3. Verify active non-suspended profile and persist GeoJSON coordinates into MongoDB
   try {
     await connectToDatabase();
+
+    const dbUser = await User.findById(session.user.id)
+      .select('isActive profileCompleted')
+      .lean();
+    const hasCompletedProfile = Boolean(
+      dbUser?.profileCompleted ?? dbUser?.isActive,
+    );
+
+    if (!dbUser || dbUser.isActive === false || !hasCompletedProfile) {
+      return {
+        success: false,
+        error:
+          dbUser?.isActive === false
+            ? 'Account suspended. Location sync is disabled.'
+            : 'Please complete your donor profile before syncing live location.',
+      };
+    }
+
     const { longitude, latitude } = validated.data;
 
     await Donor.findByIdAndUpdate(session.user.id, {

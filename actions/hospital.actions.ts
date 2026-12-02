@@ -1,18 +1,16 @@
 'use server';
 
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
 import { HOSPITAL_TYPE } from '@/types/hospital.type';
-import { BLOOD_GROUPS } from '@/types/common.type';
-import { REQUEST_URGENCY_LEVEL } from '@/types/donor-request.type';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Hospital } from '@/lib/models/hospital.model';
 import { Donor } from '@/lib/models/donor.model';
-import { DonationRequest } from '@/lib/models/donation-request.model';
 import { User } from '@/lib/models/user.model';
 import { auth } from '@/lib/auth/config';
+import { validateRoleAccess } from '@/lib/auth/guard';
 import { verifyProfileLocationCapture } from '@/lib/location/profile-location';
 
 // Zod Schema based on HospitalEntity Form requirements
@@ -101,6 +99,16 @@ export async function updateHospitalProfile(
   try {
     await connectToDatabase();
 
+    const dbUser = await User.findById(session.user.id)
+      .select('isActive')
+      .lean();
+    if (dbUser?.isActive === false) {
+      return {
+        success: false,
+        error: 'Your account has been suspended. Please contact support.',
+      };
+    }
+
     const locationCaptured = formData.get('locationCaptured') === 'true';
     const existingHospital = await Hospital.findById(session.user.id)
       .select('lastLocationUpdatedAt')
@@ -154,7 +162,7 @@ export async function updateHospitalProfile(
 
     await User.findByIdAndUpdate(session.user.id, {
       name: data.name,
-      isActive: true,
+      profileCompleted: true,
     });
 
     revalidatePath('/hospital', 'layout');
@@ -176,127 +184,47 @@ export async function updateHospitalProfile(
   }
 }
 
-const postRequestSchema = z.object({
-  bloodGroup: z.enum(BLOOD_GROUPS),
-  quantity: z.coerce.number().min(1).max(20),
-  radiusKm: z.coerce.number().default(10),
-  urgency: z.enum(REQUEST_URGENCY_LEVEL),
-  notes: z.string().optional().default(''),
-});
-
-export async function createHospitalDonationRequest(formData: FormData) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
-
-  if (!session?.user || session.user.role !== 'hospital') {
-    throw new Error('Unauthorized');
-  }
-
-  await connectToDatabase();
-
-  if (!session.user.isActive) {
-    const user = await User.findById(session.user.id).select('isActive').lean();
-    if (!user?.isActive) {
-      throw new Error(
-        'Your facility account is deactivated. Please complete your profile to activate your account.',
-      );
-    }
-  }
-
-  const rawData = {
-    bloodGroup: formData.get('bloodGroup'),
-    quantity: formData.get('quantity'),
-    radiusKm: formData.get('radiusKm'),
-    urgency: formData.get('urgency'),
-    notes: formData.get('notes'),
-  };
-
-  const validated = postRequestSchema.safeParse(rawData);
-  if (!validated.success) {
-    throw new Error('Invalid request parameters');
-  }
-
-  await connectToDatabase();
-
-  const hospital = await Hospital.findById(session.user.id).lean();
-  if (!hospital || hospital.verificationStatus !== 'verified') {
-    throw new Error(
-      'Your facility account is pending verification by an administrator. You cannot post emergency requests until approved.',
-    );
-  }
-  const hospitalName =
-    hospital?.name || session.user.name || 'Hospital Facility';
-  const hospitalAddress = hospital?.address || 'Colombo, Sri Lanka';
-  const hospitalLocation = hospital?.location || {
-    type: 'Point',
-    coordinates: [79.8612, 6.9271],
-  };
-
-  const requestIdCode = `REQ-${Date.now().toString().slice(-6)}`;
-
-  await DonationRequest.create({
-    requestId: requestIdCode,
-    hospitalId: session.user.id,
-    hospitalName,
-    address: hospitalAddress,
-    location: hospitalLocation,
-    bloodGroup: validated.data.bloodGroup,
-    quantity: validated.data.quantity,
-    urgency: validated.data.urgency,
-    status: 'pending',
-    radiusKm: validated.data.radiusKm,
-    notes: validated.data.notes,
-  });
-
-  await Hospital.findByIdAndUpdate(session.user.id, {
-    $inc: { activeRequestsCount: 1 },
-  });
-
-  revalidatePath('/hospital/dashboard');
-  redirect('/hospital/dashboard');
-}
-
 export async function toggleDonorVerification(
   donorId: string,
   newStatus: boolean,
 ) {
-  const session = await auth.api.getSession({
-    headers: await headers(),
-  });
+  const session = await validateRoleAccess('hospital');
 
-  if (!session?.user || session.user.role !== 'hospital') {
-    return { success: false, error: 'Unauthorized' };
+  if (!mongoose.Types.ObjectId.isValid(donorId)) {
+    return { success: false, error: 'Invalid donor identifier.' };
   }
 
-  await connectToDatabase();
+  try {
+    await connectToDatabase();
 
-  if (!session.user.isActive) {
-    const user = await User.findById(session.user.id).select('isActive').lean();
-    if (!user?.isActive) {
+    const hospital = await Hospital.findById(session.user.id)
+      .select('verificationStatus')
+      .lean();
+    if (!hospital || hospital.verificationStatus !== 'verified') {
       return {
         success: false,
         error:
-          'Your facility account is deactivated. Please complete your profile to activate your account.',
+          'Your facility account is pending verification by an administrator. You cannot modify donor eligibility until approved.',
       };
     }
-  }
 
-  const hospital = await Hospital.findById(session.user.id)
-    .select('verificationStatus')
-    .lean();
-  if (!hospital || hospital.verificationStatus !== 'verified') {
+    const updatedDonor = await Donor.findByIdAndUpdate(
+      donorId,
+      { isEligible: newStatus },
+      { returnDocument: 'after' },
+    );
+
+    if (!updatedDonor) {
+      return { success: false, error: 'Donor record not found.' };
+    }
+
+    revalidatePath('/hospital/donors');
+    return { success: true };
+  } catch (error: unknown) {
+    console.error('[Action: toggleDonorVerification]', error);
     return {
       success: false,
-      error:
-        'Your facility account is pending verification by an administrator. You cannot modify donor eligibility until approved.',
+      error: 'Failed to update donor verification status.',
     };
   }
-
-  await Donor.findByIdAndUpdate(donorId, {
-    isEligible: newStatus,
-  });
-
-  revalidatePath('/hospital/donors');
-  return { success: true };
 }

@@ -55,11 +55,19 @@ async function getActiveDonorSession(): Promise<
 
   await connectToDatabase();
 
-  const dbUser = await User.findById(session.user.id).select('isActive').lean();
-  if (!dbUser?.isActive) {
+  const dbUser = await User.findById(session.user.id)
+    .select('isActive profileCompleted')
+    .lean();
+  const hasCompletedProfile = Boolean(
+    dbUser?.profileCompleted ?? dbUser?.isActive,
+  );
+  if (!dbUser || dbUser.isActive === false || !hasCompletedProfile) {
     return {
       ok: false,
-      error: 'Please complete and activate your donor profile first.',
+      error:
+        dbUser?.isActive === false
+          ? 'Your account has been suspended.'
+          : 'Please complete and save your donor profile first.',
     };
   }
 

@@ -96,6 +96,16 @@ export async function updateDonorProfile(
   try {
     await connectToDatabase();
 
+    const dbUser = await User.findById(session.user.id)
+      .select('isActive')
+      .lean();
+    if (dbUser?.isActive === false) {
+      return {
+        success: false,
+        error: 'Your account has been suspended. Please contact support.',
+      };
+    }
+
     const locationCaptured = formData.get('locationCaptured') === 'true';
     const existingDonor = await Donor.findById(session.user.id)
       .select('lastLocationUpdatedAt')
@@ -162,7 +172,7 @@ export async function updateDonorProfile(
 
     await User.findByIdAndUpdate(session.user.id, {
       name: fullName,
-      isActive: true,
+      profileCompleted: true,
     });
 
     revalidatePath('/donor', 'layout');

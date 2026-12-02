@@ -35,7 +35,7 @@ async function DonorLayoutContent({ children }: { children: React.ReactNode }) {
         <DashboardSidebar
           roleLabel="Registered Donor"
           userName={session.user.name || 'Registered Donor'}
-          isDeactivated={!session.user.isActive}
+          isDeactivated={!session.user.profileCompleted}
           links={DONOR_LINKS}
         />
         <main className="flex-1 bg-background px-4 pb-4 md:p-8 lg:px-12 w-full">

@@ -25,10 +25,21 @@ function LoginFormContent() {
 
   // Automatically redirect already-authenticated users to their dashboard
   useEffect(() => {
-    if (session?.user && !redirectInitiated.current) {
+    if (
+      session?.user &&
+      session.user.isActive !== false &&
+      !redirectInitiated.current
+    ) {
       redirectInitiated.current = true;
       const userRole = session.user.role || 'donor';
-      router.replace(`/${userRole}/dashboard`);
+      if (
+        (userRole === 'donor' || userRole === 'hospital') &&
+        session.user.profileCompleted === false
+      ) {
+        router.replace(`/${userRole}/profile?setup=true`);
+      } else {
+        router.replace(`/${userRole}/dashboard`);
+      }
     }
   }, [session, router]);
 
@@ -115,21 +126,31 @@ function LoginFormContent() {
         return;
       }
 
+      if (data?.user?.isActive === false) {
+        await authClient.signOut();
+        const suspendedMessage =
+          'Your account has been suspended. Please contact support for assistance.';
+        setGlobalError(suspendedMessage);
+        toast.error(suspendedMessage);
+        setIsPending(false);
+        return;
+      }
+
       toast.success('Logged in successfully!');
       setIsPending(false);
       formRef.current?.reset();
 
       const userRole = data?.user?.role;
-      const isActive = data?.user?.isActive;
+      const profileCompleted = data?.user?.profileCompleted;
 
       if (userRole === 'donor') {
-        if (isActive === false) {
+        if (profileCompleted === false) {
           router.push('/donor/profile?setup=true');
         } else {
           router.push('/donor/dashboard');
         }
       } else if (userRole === 'hospital') {
-        if (isActive === false) {
+        if (profileCompleted === false) {
           router.push('/hospital/profile?setup=true');
         } else {
           router.push('/hospital/dashboard');

@@ -1,7 +1,9 @@
 import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
 import { mongodbAdapter } from '@better-auth/mongo-adapter';
 import { nextCookies } from 'better-auth/next-js';
 import mongoose from 'mongoose';
+import { ACCOUNT_TYPE } from '@/app/(auth)/register/types';
 import { connectToDatabase } from '@/lib/db/connect';
 import { sendVerificationEmail } from '@/lib/mail';
 import { Admin } from '@/lib/models/admin.model';
@@ -26,18 +28,7 @@ export const auth = betterAuth({
     client: client as any,
     usePlural: true,
   }),
-  baseURL: process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
-  trustedOrigins: [
-    ...(process.env.NEXT_PUBLIC_APP_URL
-      ? [process.env.NEXT_PUBLIC_APP_URL]
-      : []),
-    'http://localhost:3000',
-    'http://localhost:3001',
-    'http://localhost:3002',
-    'http://127.0.0.1:3000',
-    'http://127.0.0.1:3001',
-    'http://127.0.0.1:3002',
-  ],
+
   plugins: [nextCookies()],
   emailAndPassword: {
     enabled: true,
@@ -72,11 +63,40 @@ export const auth = betterAuth({
       isActive: {
         type: 'boolean',
         required: true,
+        defaultValue: true,
+        input: false,
+      },
+      profileCompleted: {
+        type: 'boolean',
+        required: true,
         defaultValue: false,
+        input: false,
       },
     },
   },
   databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          const requestedRole = typeof user.role === 'string' ? user.role : '';
+          if (!(ACCOUNT_TYPE as readonly string[]).includes(requestedRole)) {
+            throw new APIError('BAD_REQUEST', {
+              message:
+                'Invalid account role. Public registration is restricted to donor and hospital accounts.',
+            });
+          }
+
+          return {
+            data: {
+              ...user,
+              role: requestedRole,
+              isActive: true,
+              profileCompleted: false,
+            },
+          };
+        },
+      },
+    },
     session: {
       create: {
         after: async (session) => {

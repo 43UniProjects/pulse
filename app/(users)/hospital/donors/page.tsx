@@ -18,13 +18,16 @@ async function RegisteredDonorsContent() {
   const session = await validateRoleAccess('hospital');
   await connectToDatabase();
 
-  const [hospital, donorsRaw] = await Promise.all([
-    Hospital.findById(session.user.id).select('verificationStatus').lean(),
-    Donor.find().sort({ createdAt: -1 }).lean(),
-  ]);
+  const hospital = await Hospital.findById(session.user.id)
+    .select('verificationStatus')
+    .lean();
 
   const isVerified = hospital?.verificationStatus === 'verified';
   const verificationStatus = hospital?.verificationStatus || 'pending';
+
+  const donorsRaw = isVerified
+    ? await Donor.find().sort({ createdAt: -1 }).lean()
+    : [];
 
   const serializedDonors: SerializedDonor[] = donorsRaw.map((d) => ({
     _id: d._id.toString(),

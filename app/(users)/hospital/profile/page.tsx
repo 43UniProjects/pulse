@@ -73,7 +73,7 @@ async function HospitalProfileContent() {
   return (
     <HospitalProfileClient
       initialData={serializedHospital}
-      isAccountActive={Boolean(session.user.isActive)}
+      isAccountActive={Boolean(session.user.profileCompleted)}
     />
   );
 }

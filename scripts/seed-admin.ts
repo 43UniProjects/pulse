@@ -54,6 +54,7 @@ async function seedAdmin() {
         emailVerified: true,
         role: 'admin',
         isActive: true,
+        profileCompleted: true,
       },
       $setOnInsert: {
         image: null,
@@ -61,7 +62,7 @@ async function seedAdmin() {
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
       setDefaultsOnInsert: true,
     },
@@ -115,7 +116,7 @@ async function seedAdmin() {
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       runValidators: true,
       setDefaultsOnInsert: true,
     },
