@@ -28,6 +28,7 @@ async function VerifyHospitalsContent() {
       let status: HospitalStatus = 'Pending';
       if (h.verificationStatus === 'verified') status = 'Approved';
       else if (h.verificationStatus === 'rejected') status = 'Rejected';
+      else if (h.verificationStatus === 'suspended') status = 'Suspended';
 
       const dateStr = new Intl.DateTimeFormat('en-GB', {
         day: 'numeric',

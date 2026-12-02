@@ -2,6 +2,7 @@ import { Metadata } from 'next';
 import { Suspense } from 'react';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
+import { DonationRequest } from '@/lib/models/donation-request.model';
 import { Hospital } from '@/lib/models/hospital.model';
 import { HospitalEntity } from '@/types/hospital.type';
 import GenericFallback from '@/components/fallback';
@@ -16,12 +17,19 @@ async function HospitalProfileContent() {
   const session = await validateRoleAccess('hospital', { allowInactive: true });
   await connectToDatabase();
 
-  const hospitalDoc = await Hospital.findById(session.user.id).lean();
+  const [hospitalDoc, activeRequestsCount] = await Promise.all([
+    Hospital.findById(session.user.id).lean(),
+    DonationRequest.countDocuments({
+      hospitalId: session.user.id,
+      status: { $in: ['pending', 'accepted', 'in_transit'] },
+    }),
+  ]);
 
   const serializedHospital: HospitalEntity = hospitalDoc
     ? ({
         ...hospitalDoc,
         _id: hospitalDoc._id.toString(),
+        activeRequestsCount,
         location: hospitalDoc.location?.coordinates
           ? {
               type: 'Point',

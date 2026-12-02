@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, Suspense } from 'react';
+import { useState, useSyncExternalStore, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, usePathname, useSearchParams } from 'next/navigation';
 import { Activity, Loader2, AlertCircle } from 'lucide-react';
@@ -22,6 +22,11 @@ function RegisterFormContent() {
     initialType === ACCOUNT_TYPE[1] ? ACCOUNT_TYPE[1] : ACCOUNT_TYPE[0],
   );
 
+  const isHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const [isPending, setIsPending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -62,22 +67,30 @@ function RegisterFormContent() {
 
     const { email, password, username, role } = validation.data;
 
-    const { error } = await authClient.signUp.email({
-      email,
-      password,
-      name: username,
-      role: role,
-    });
+    try {
+      const { error } = await authClient.signUp.email({
+        email,
+        password,
+        name: username,
+        role: role,
+      });
 
-    if (error) {
-      setGlobalError(error.message || 'Registration failed.');
-      toast.error(error.message || 'Failed to create account.');
+      if (error) {
+        setGlobalError(error.message || 'Registration failed.');
+        toast.error(error.message || 'Failed to create account.');
+        return;
+      }
+
+      toast.success('Account created! Please check your email to verify.');
+      router.push(`/verify-email?email=${encodeURIComponent(email)}`);
+    } catch {
+      const fallbackMessage =
+        'An unexpected error occurred while creating your account. Please try again.';
+      setGlobalError(fallbackMessage);
+      toast.error(fallbackMessage);
+    } finally {
       setIsPending(false);
-      return;
     }
-
-    toast.success('Account created! Please check your email to verify.');
-    router.push(`/verify-email?email=${encodeURIComponent(email)}`);
   };
 
   return (
@@ -165,7 +178,7 @@ function RegisterFormContent() {
 
         <button
           type="submit"
-          disabled={isPending}
+          disabled={isPending || !isHydrated}
           className="w-full h-10 mt-4 flex items-center justify-center rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-red-700 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isPending ? (

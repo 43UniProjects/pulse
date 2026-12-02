@@ -26,7 +26,7 @@ async function RegisteredDonorsContent() {
   const verificationStatus = hospital?.verificationStatus || 'pending';
 
   const donorsRaw = isVerified
-    ? await Donor.find().sort({ createdAt: -1 }).lean()
+    ? await Donor.find().sort({ createdAt: -1 }).limit(200).lean()
     : [];
 
   const serializedDonors: SerializedDonor[] = donorsRaw.map((d) => ({

@@ -52,7 +52,7 @@ function FaqFormDialog({
   }, [state, onClose]);
 
   return (
-    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root open onOpenChange={(open) => !open && !isPending && onClose()}>
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm" />
         <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 bg-card rounded-xl shadow-lg border border-border overflow-hidden focus:outline-none">
@@ -236,6 +236,7 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
         <div className="flex justify-between items-center mb-6">
           <h2 className="text-lg font-semibold">Existing FAQs</h2>
           <button
+            type="button"
             onClick={openAddModal}
             className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-md hover:bg-red-700 transition-colors text-sm font-medium"
           >
@@ -263,8 +264,9 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
                       {faq.answer}
                     </p>
                   </div>
-                  <div className="flex gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                  <div className="flex gap-2 opacity-100 md:opacity-0 md:group-hover:opacity-100 md:focus-within:opacity-100 transition-opacity">
                     <button
+                      type="button"
                       onClick={() => openEditModal(faq)}
                       className="p-2 text-muted-foreground hover:text-primary bg-secondary rounded-md transition-colors"
                       title="Edit"
@@ -273,6 +275,7 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => setFaqToDelete(faq)}
                       className="p-2 text-muted-foreground hover:text-red-500 bg-secondary rounded-md transition-colors"
                       title="Delete"

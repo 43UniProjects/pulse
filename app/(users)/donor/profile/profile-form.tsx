@@ -45,13 +45,10 @@ export default function DonorProfileForm({
     if (state.success) {
       toast.success(
         isIncomplete
-          ? 'Profile completed! Your account is now activated.'
+          ? 'Profile completed! You can now view and respond to nearby requests.'
           : 'Profile updated successfully!',
       );
-      const timer = setTimeout(() => {
-        onSuccess();
-      }, 600);
-      return () => clearTimeout(timer);
+      onSuccess();
     } else if (state.error) {
       toast.error(state.error);
     }
@@ -81,9 +78,6 @@ export default function DonorProfileForm({
   const [liveLocationSync, setLiveLocationSync] = useState(
     initialData.liveLocationSync,
   );
-  const [smsAlertsEnabled, setSmsAlertsEnabled] = useState(
-    initialData.smsAlertsEnabled,
-  );
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(
     initialData.emailAlertsEnabled,
   );
@@ -101,11 +95,11 @@ export default function DonorProfileForm({
           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-amber-500">
-              Account Deactivated
+              Complete Your Donor Profile
             </h3>
             <p className="text-xs text-muted-foreground">
               Please complete and save your required profile details below to
-              activate your account.
+              unlock nearby emergency blood requests.
             </p>
           </div>
         </div>
@@ -413,7 +407,7 @@ export default function DonorProfileForm({
             {!isAvailable && (
               <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-yellow-500/10 text-yellow-700 dark:text-yellow-500 border border-yellow-500/20 rounded-md text-xs font-medium mb-2">
                 <AlertTriangle className="w-4 h-4" />
-                Account currently suspended from emergency dispatch.
+                You are currently paused from receiving emergency alerts.
               </div>
             )}
           </div>
@@ -426,7 +420,6 @@ export default function DonorProfileForm({
             <CustomToggle
               checked={isAvailable}
               onChange={() => setIsAvailable(!isAvailable)}
-              dangerMode={false}
             />
           </div>
         </div>
@@ -442,14 +435,6 @@ export default function DonorProfileForm({
         </div>
 
         <div className="bg-card border border-border rounded-xl divide-y divide-border overflow-hidden shadow-sm">
-          <SettingRow
-            icon={<Smartphone className="w-5 h-5 text-foreground" />}
-            title="SMS Emergency Alerts"
-            description="Receive immediate text messages when your blood group is needed nearby."
-            checked={smsAlertsEnabled}
-            name="smsAlertsEnabled"
-            onToggle={() => setSmsAlertsEnabled(!smsAlertsEnabled)}
-          />
           <SettingRow
             icon={<Mail className="w-5 h-5 text-foreground" />}
             title="Email Notifications"
@@ -486,7 +471,7 @@ export default function DonorProfileForm({
           ) : (
             <>
               <Save className="w-4 h-4 mr-2" />
-              {isIncomplete ? 'Save & Activate Account' : 'Save Preferences'}
+              {isIncomplete ? 'Save & Complete Profile' : 'Save Preferences'}
             </>
           )}
         </button>
@@ -534,14 +519,10 @@ function SettingRow({
 function CustomToggle({
   checked,
   onChange,
-  dangerMode = false,
 }: {
   checked: boolean;
   onChange: () => void;
-  dangerMode?: boolean;
 }) {
-  const activeBg = dangerMode ? 'bg-orange-500' : 'bg-primary';
-
   return (
     <button
       type="button"
@@ -549,7 +530,7 @@ function CustomToggle({
       aria-checked={checked}
       onClick={onChange}
       className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background ${
-        checked ? activeBg : 'bg-border'
+        checked ? 'bg-primary' : 'bg-border'
       }`}
     >
       <span

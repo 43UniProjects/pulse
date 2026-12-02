@@ -24,6 +24,7 @@ export default function ManageUsersClient({
   initialUsers: SerializedUser[];
 }) {
   const [users, setUsers] = useState<SerializedUser[]>(initialUsers);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
 
@@ -40,23 +41,39 @@ export default function ManageUsersClient({
     id: string,
     currentStatus: 'Active' | 'Suspended',
   ) {
+    if (pendingIds.has(id)) return;
+
     const nextStatus = currentStatus === 'Active' ? 'Suspended' : 'Active';
     const nextActive = nextStatus === 'Active';
+
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
 
     // Optimistic UI update
     setUsers((us) =>
       us.map((u) => (u.id === id ? { ...u, status: nextStatus } : u)),
     );
 
-    const res = await toggleUserStatusAction(id, nextActive);
-    if (!res.success) {
-      toast.error('Failed to update user status');
-      // Revert optimistic update
-      setUsers((us) =>
-        us.map((u) => (u.id === id ? { ...u, status: currentStatus } : u)),
-      );
-    } else {
-      toast.success(`User marked as ${nextStatus}`);
+    try {
+      const res = await toggleUserStatusAction(id, nextActive);
+      if (!res.success) {
+        toast.error(res.error || 'Failed to update user status');
+        // Revert optimistic update
+        setUsers((us) =>
+          us.map((u) => (u.id === id ? { ...u, status: currentStatus } : u)),
+        );
+      } else {
+        toast.success(`User marked as ${nextStatus}`);
+      }
+    } finally {
+      setPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -152,14 +169,20 @@ export default function ManageUsersClient({
                     </td>
                     <td className="px-5 py-3.5">
                       <button
+                        type="button"
+                        disabled={pendingIds.has(u.id)}
                         onClick={() => toggleStatus(u.id, u.status)}
-                        className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors cursor-pointer ${
+                        className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                           u.status === 'Active'
                             ? 'border-border text-muted-foreground hover:bg-muted/50 bg-transparent'
                             : 'border-green-200 dark:border-green-900/50 text-green-600 dark:text-green-400 bg-transparent dark:bg-green-950/20 hover:bg-green-50 dark:hover:bg-green-900/40'
                         }`}
                       >
-                        {u.status === 'Active' ? 'Suspend' : 'Activate'}
+                        {pendingIds.has(u.id)
+                          ? 'Updating...'
+                          : u.status === 'Active'
+                            ? 'Suspend'
+                            : 'Activate'}
                       </button>
                     </td>
                   </tr>
@@ -203,14 +226,20 @@ export default function ManageUsersClient({
 
                   <div className="pt-2 border-t border-border/50 flex justify-end">
                     <button
+                      type="button"
+                      disabled={pendingIds.has(u.id)}
                       onClick={() => toggleStatus(u.id, u.status)}
-                      className={`text-xs font-medium px-4 py-2 w-full sm:w-auto rounded border transition-colors shadow-sm cursor-pointer ${
+                      className={`text-xs font-medium px-4 py-2 w-full sm:w-auto rounded border transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                         u.status === 'Active'
                           ? 'border-border text-muted-foreground hover:bg-muted/50 bg-transparent'
                           : 'border-green-200 dark:border-green-900/50 text-green-600 dark:text-green-400 bg-transparent dark:bg-green-950/20 hover:bg-green-50 dark:hover:bg-green-900/40'
                       }`}
                     >
-                      {u.status === 'Active' ? 'Suspend' : 'Activate'}
+                      {pendingIds.has(u.id)
+                        ? 'Updating...'
+                        : u.status === 'Active'
+                          ? 'Suspend'
+                          : 'Activate'}
                     </button>
                   </div>
                 </div>

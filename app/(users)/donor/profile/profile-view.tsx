@@ -94,7 +94,7 @@ export default function DonorProfileView({
               </div>
               <div>
                 <p className="text-xs font-medium text-muted-foreground mb-1">
-                  Phone (SMS Alerts)
+                  Phone Number
                 </p>
                 <p className="text-sm font-medium text-foreground flex items-center gap-2">
                   <Phone className="w-4 h-4 text-muted-foreground" />

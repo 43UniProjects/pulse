@@ -27,6 +27,7 @@ export default function DonorsClient({
   verificationStatus = 'verified',
 }: DonorsClientProps) {
   const [donors, setDonors] = useState<SerializedDonor[]>(initialDonors);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
 
@@ -51,23 +52,44 @@ export default function DonorsClient({
       return;
     }
 
+    if (pendingIds.has(id)) {
+      return;
+    }
+
     const nextStatus = !currentStatus;
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
     // Optimistic UI update
     setDonors((prev) =>
       prev.map((d) => (d._id === id ? { ...d, verified: nextStatus } : d)),
     );
 
-    const res = await toggleDonorVerification(id, nextStatus);
-    if (!res.success) {
-      toast.error(res.error || 'Failed to update donor status');
-      // Revert optimistic update
-      setDonors((prev) =>
-        prev.map((d) => (d._id === id ? { ...d, verified: currentStatus } : d)),
-      );
-    } else {
-      toast.success(
-        nextStatus ? 'Donor marked as verified' : 'Donor marked as unverified',
-      );
+    try {
+      const res = await toggleDonorVerification(id, nextStatus);
+      if (!res.success) {
+        toast.error(res.error || 'Failed to update donor status');
+        // Revert optimistic update
+        setDonors((prev) =>
+          prev.map((d) =>
+            d._id === id ? { ...d, verified: currentStatus } : d,
+          ),
+        );
+      } else {
+        toast.success(
+          nextStatus
+            ? 'Donor marked as verified'
+            : 'Donor marked as unverified',
+        );
+      }
+    } finally {
+      setPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -213,17 +235,22 @@ export default function DonorsClient({
                     </td>
                     <td className="px-5 py-3.5">
                       <button
+                        type="button"
                         onClick={() => handleToggleVerified(d._id, d.verified)}
-                        disabled={!isVerified}
+                        disabled={!isVerified || pendingIds.has(d._id)}
                         className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors ${
-                          !isVerified
+                          !isVerified || pendingIds.has(d._id)
                             ? 'opacity-50 cursor-not-allowed border-border text-muted-foreground bg-muted/20'
                             : d.verified
                               ? 'border-border text-muted-foreground hover:bg-muted/50 bg-transparent cursor-pointer'
                               : 'border-green-200 dark:border-green-900/50 text-green-600 dark:text-green-400 bg-transparent dark:bg-green-950/20 hover:bg-green-50 dark:hover:bg-green-900/40 cursor-pointer'
                         }`}
                       >
-                        {d.verified ? 'Mark Unverified' : 'Mark Verified'}
+                        {pendingIds.has(d._id)
+                          ? 'Updating...'
+                          : d.verified
+                            ? 'Mark Unverified'
+                            : 'Mark Verified'}
                       </button>
                     </td>
                   </tr>
@@ -284,17 +311,22 @@ export default function DonorsClient({
 
                   <div className="pt-3 mt-1 border-t border-border/50 flex justify-end">
                     <button
+                      type="button"
                       onClick={() => handleToggleVerified(d._id, d.verified)}
-                      disabled={!isVerified}
+                      disabled={!isVerified || pendingIds.has(d._id)}
                       className={`text-xs font-medium px-4 py-2 w-full sm:w-auto rounded border transition-colors shadow-sm ${
-                        !isVerified
+                        !isVerified || pendingIds.has(d._id)
                           ? 'opacity-50 cursor-not-allowed border-border text-muted-foreground bg-muted/20'
                           : d.verified
                             ? 'border-border text-muted-foreground hover:bg-muted/50 bg-transparent cursor-pointer'
                             : 'border-green-200 dark:border-green-900/50 text-green-600 dark:text-green-400 bg-transparent dark:bg-green-950/20 hover:bg-green-50 dark:hover:bg-green-900/40 cursor-pointer'
                       }`}
                     >
-                      {d.verified ? 'Mark Unverified' : 'Mark Verified'}
+                      {pendingIds.has(d._id)
+                        ? 'Updating...'
+                        : d.verified
+                          ? 'Mark Unverified'
+                          : 'Mark Verified'}
                     </button>
                   </div>
                 </div>

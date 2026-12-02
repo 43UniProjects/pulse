@@ -84,7 +84,7 @@ export default function HospitalProfileForm({
     if (formData.website && formData.website.trim() !== '') {
       try {
         const url = new URL(formData.website.trim());
-        if (!url.protocol.startsWith('http')) {
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
           errors.website = ['Website URL must start with http:// or https://'];
         }
       } catch {
@@ -182,13 +182,10 @@ export default function HospitalProfileForm({
     if (state.success) {
       toast.success(
         isIncomplete
-          ? 'Facility profile completed! Your account is now activated.'
+          ? 'Facility profile completed! Your facility is ready for administrator verification.'
           : 'Profile updated successfully!',
       );
-      const timer = setTimeout(() => {
-        onSuccess();
-      }, 600);
-      return () => clearTimeout(timer);
+      onSuccess();
     } else if (state.error) {
       toast.error(state.error);
     }
@@ -213,11 +210,11 @@ export default function HospitalProfileForm({
           <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div className="space-y-1">
             <h3 className="text-sm font-semibold text-amber-500">
-              Account Deactivated
+              Complete Your Facility Profile
             </h3>
             <p className="text-xs text-muted-foreground">
               Please complete and save your facility profile details below to
-              activate your account.
+              submit your facility for administrator verification.
             </p>
           </div>
         </div>
@@ -600,7 +597,7 @@ export default function HospitalProfileForm({
             <>
               <Save className="w-4 h-4 mr-2" />
               {isIncomplete
-                ? 'Save & Activate Facility'
+                ? 'Save & Complete Facility Profile'
                 : 'Save Facility Profile'}
             </>
           )}

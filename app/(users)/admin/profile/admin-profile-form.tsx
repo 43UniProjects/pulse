@@ -121,11 +121,6 @@ export default function AdminProfileForm({
                     placeholder="Enter your contact email"
                   />
                 </div>
-                {state.fieldErrors?.email && (
-                  <p className="text-xs text-destructive mt-1">
-                    {state.fieldErrors.email[0]}
-                  </p>
-                )}
               </div>
 
               <div className="space-y-2">

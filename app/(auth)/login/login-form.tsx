@@ -1,6 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  Suspense,
+} from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Activity, Loader2, AlertCircle } from 'lucide-react';
@@ -19,6 +25,11 @@ function LoginFormContent() {
   const redirectInitiated = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
+  const isHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const [isPending, setIsPending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
@@ -220,7 +231,7 @@ function LoginFormContent() {
 
         <button
           type="submit"
-          disabled={isPending}
+          disabled={isPending || !isHydrated}
           className="w-full h-10 mt-2 flex items-center justify-center rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isPending ? (

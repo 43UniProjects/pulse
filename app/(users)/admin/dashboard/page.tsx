@@ -37,7 +37,9 @@ async function AdminDashboardContent() {
   ] = await Promise.all([
     Hospital.countDocuments(),
     Donor.countDocuments(),
-    DonationRequest.countDocuments({ status: 'pending' }),
+    DonationRequest.countDocuments({
+      status: { $in: ['pending', 'accepted'] },
+    }),
     Hospital.countDocuments({ verificationStatus: 'pending' }),
     DonationRequest.find().sort({ createdAt: -1 }).limit(3).lean(),
     Hospital.find({ verificationStatus: 'pending' })
@@ -60,7 +62,7 @@ async function AdminDashboardContent() {
     {
       label: 'Active Requests',
       value: activeRequests.toLocaleString(),
-      change: 'Pending fulfillment',
+      change: 'Open & accepted fulfillment',
     },
     {
       label: 'Pending Verifications',
@@ -84,7 +86,7 @@ async function AdminDashboardContent() {
             month: 'short',
           }).format(createdDate)
         : 'Recent',
-      text: `${h.name} (${h.city || 'Sri Lanka'}) submitted verification documents.`,
+      text: `${h.name} (${h.city || 'Sri Lanka'}) registered and is awaiting verification.`,
     });
   });
 

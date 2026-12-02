@@ -10,8 +10,6 @@ import { Donor } from '@/lib/models/donor.model';
 import '@/lib/models/hospital.model';
 import {
   buildNearbyRequestsNearSphereQuery,
-  calculateClinicalEligibility,
-  DEFAULT_COLOMBO_COORDS,
   ensureGeoIndexOnce,
   evaluateDonorDashboardEligibility,
   mergeAndSortNearbyRequests,
@@ -24,8 +22,6 @@ import {
 } from '@/types/donor-request.type';
 import { DonationEntity } from '@/types/donation.type';
 import { DonorEntity } from '@/types/donor.type';
-
-export { calculateClinicalEligibility };
 
 type LeanDonationRequest = Pick<
   IDonationRequestDocument,
@@ -42,38 +38,9 @@ type LeanDonationRequest = Pick<
   | 'radiusKm'
   | 'notes'
   | 'matchedDonorsCount'
-  | 'notifiedDonors'
-  | 'fulfilledBy'
   | 'createdAt'
   | 'updatedAt'
 >;
-
-/**
- * Retrieves a specific donation request by MongoDB ObjectId or requestId code.
- */
-export async function getDonationRequest(
-  id: string,
-): Promise<DonationRequestEntity | null> {
-  await connectToDatabase();
-  const query = mongoose.Types.ObjectId.isValid(id)
-    ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { requestId: id }] }
-    : { requestId: id };
-
-  const req = await DonationRequest.findOne(query).lean();
-  if (!req) return null;
-
-  return {
-    ...req,
-    _id: req._id.toString(),
-    hospitalId: req.hospitalId.toString(),
-    createdAt: req.createdAt
-      ? new Date(req.createdAt).toISOString()
-      : new Date().toISOString(),
-    updatedAt: req.updatedAt
-      ? new Date(req.updatedAt).toISOString()
-      : new Date().toISOString(),
-  } as unknown as DonationRequestEntity;
-}
 
 /**
  * Retrieves a donor's profile from MongoDB.
@@ -119,12 +86,15 @@ export async function getDonationHistory(
       address?: string;
     }
     const hospital = d.hospitalId as unknown as PopulatedHospital | null;
+    const fallbackHospitalId = d.hospitalId
+      ? String(d.hospitalId)
+      : 'Unknown Hospital';
 
     return {
       ...d,
       _id: d._id.toString(),
       donorId: d.donorId.toString(),
-      hospitalId: hospital?.name || d.hospitalId.toString(),
+      hospitalId: hospital?.name || fallbackHospitalId,
       requestId: d.requestId ? d.requestId.toString() : null,
       donationDate: d.donationDate
         ? new Date(d.donationDate).toISOString()
@@ -144,75 +114,63 @@ export async function getDonationHistory(
  * within their preferred radius, plus any open accepted commitment.
  */
 export async function getDonationRequests(
-  donorId?: string,
+  donorId: string,
 ): Promise<DonationRequestEntity[]> {
-  await connectToDatabase();
-
-  let donorCoordinates: [number, number] = DEFAULT_COLOMBO_COORDS;
-  let donorRadiusKm = 10;
-  let donorBloodGroup: BloodGroup | '' = '';
-  let donorCreatedAtTime = 0;
-  let canRespondToNewRequests = true;
-  let userDonations: { requestId?: unknown; status?: string }[] = [];
-
-  if (donorId) {
-    const [donations, donorDoc] = await Promise.all([
-      Donation.find({ donorId }).select('requestId status').lean(),
-      Donor.findById(donorId).lean(),
-    ]);
-
-    userDonations = donations as unknown as {
-      requestId?: unknown;
-      status?: string;
-    }[];
-
-    if (donorDoc) {
-      donorCoordinates = normalizeGeoCoordinates(
-        donorDoc.location?.coordinates,
-      );
-      donorRadiusKm =
-        typeof donorDoc.radiusPreferenceKm === 'number' &&
-        donorDoc.radiusPreferenceKm > 0
-          ? donorDoc.radiusPreferenceKm
-          : 10;
-      donorBloodGroup = (donorDoc.bloodGroup as BloodGroup) || '';
-      donorCreatedAtTime = donorDoc.createdAt
-        ? new Date(donorDoc.createdAt).getTime()
-        : 0;
-
-      const eligibility = evaluateDonorDashboardEligibility({
-        bloodGroup: donorBloodGroup,
-        isEligible: Boolean(donorDoc.isEligible),
-        isAvailable: Boolean(donorDoc.isAvailable),
-        lastDonationDate: donorDoc.lastDonationDate,
-      });
-      canRespondToNewRequests =
-        eligibility.eligible && Boolean(donorBloodGroup);
-    } else {
-      canRespondToNewRequests = false;
-    }
+  if (!donorId) {
+    return [];
   }
 
+  await connectToDatabase();
+
+  const [donations, donorDoc] = await Promise.all([
+    Donation.find({ donorId }).select('requestId status').lean(),
+    Donor.findById(donorId).lean(),
+  ]);
+
+  if (!donorDoc) {
+    return [];
+  }
+
+  const donorCoordinates = normalizeGeoCoordinates(
+    donorDoc.location?.coordinates,
+  );
+  const donorRadiusKm =
+    typeof donorDoc.radiusPreferenceKm === 'number' &&
+    donorDoc.radiusPreferenceKm > 0
+      ? donorDoc.radiusPreferenceKm
+      : 10;
+  const donorBloodGroup = (donorDoc.bloodGroup as BloodGroup) || '';
+
+  const eligibility = evaluateDonorDashboardEligibility({
+    bloodGroup: donorBloodGroup,
+    isEligible: Boolean(donorDoc.isEligible),
+    isAvailable: Boolean(donorDoc.isAvailable),
+    lastDonationDate: donorDoc.lastDonationDate,
+  });
+  const canRespondToNewRequests =
+    eligibility.eligible && Boolean(donorBloodGroup);
+
   const donationByRequestId = new Map<string, string>();
-  const excludedRequestIds = new Set<string>();
+  const excludedObjectIds: mongoose.Types.ObjectId[] = [];
   const acceptedRequestIds: mongoose.Types.ObjectId[] = [];
 
-  for (const d of userDonations) {
+  for (const d of donations) {
     if (d.requestId) {
       const reqIdStr = String(d.requestId);
       donationByRequestId.set(reqIdStr, d.status || '');
 
-      if (
-        d.status === 'declined' ||
-        d.status === 'completed' ||
-        d.status === 'quarantined'
-      ) {
-        excludedRequestIds.add(reqIdStr);
-      } else if (
-        d.status === 'accepted' &&
-        mongoose.Types.ObjectId.isValid(reqIdStr)
-      ) {
-        acceptedRequestIds.push(new mongoose.Types.ObjectId(reqIdStr));
+      if (mongoose.Types.ObjectId.isValid(reqIdStr)) {
+        const oid = new mongoose.Types.ObjectId(reqIdStr);
+        if (
+          d.status === 'declined' ||
+          d.status === 'completed' ||
+          d.status === 'quarantined'
+        ) {
+          excludedObjectIds.push(oid);
+        } else if (d.status === 'accepted') {
+          acceptedRequestIds.push(oid);
+          excludedObjectIds.push(oid);
+        }
       }
     }
   }
@@ -223,30 +181,28 @@ export async function getDonationRequests(
     );
   }
 
+  const excludedFilter =
+    excludedObjectIds.length > 0 ? { _id: { $nin: excludedObjectIds } } : {};
+
   const [nearbyRequestsRaw, notifiedRequestsRaw, acceptedRequestsRaw] =
     await Promise.all([
       canRespondToNewRequests && donorBloodGroup
-        ? (DonationRequest.find(
-            buildNearbyRequestsNearSphereQuery({
+        ? (DonationRequest.find({
+            ...buildNearbyRequestsNearSphereQuery({
               donorBloodGroup,
               donorCoordinates,
               radiusKm: donorRadiusKm,
             }),
-          )
+            ...excludedFilter,
+          })
             .limit(25)
             .lean() as Promise<LeanDonationRequest[]>)
-        : donorId
-          ? Promise.resolve<LeanDonationRequest[]>([])
-          : (DonationRequest.find({
-              status: { $in: ['pending', 'in_transit'] },
-            })
-              .sort({ createdAt: -1 })
-              .limit(25)
-              .lean() as Promise<LeanDonationRequest[]>),
-      canRespondToNewRequests && donorId
+        : Promise.resolve<LeanDonationRequest[]>([]),
+      canRespondToNewRequests
         ? (DonationRequest.find({
             status: 'pending',
             notifiedDonors: donorId,
+            ...excludedFilter,
           })
             .sort({ createdAt: -1 })
             .limit(25)
@@ -267,37 +223,28 @@ export async function getDonationRequests(
     25,
   );
 
-  const filteredRequests = sortedMerged.filter(({ req }) => {
-    const reqIdStr = req._id.toString();
-    if (excludedRequestIds.has(reqIdStr)) return false;
-
-    const isAcceptedByDonor = donationByRequestId.get(reqIdStr) === 'accepted';
-    if (!isAcceptedByDonor && donorCreatedAtTime > 0 && req.createdAt) {
-      const reqCreatedTime = new Date(req.createdAt).getTime();
-      if (reqCreatedTime < donorCreatedAtTime) return false;
-    }
-    return true;
-  });
-
-  return filteredRequests.map(({ req }) => {
+  return sortedMerged.map(({ req }) => {
     const reqIdStr = req._id.toString();
     const donorResponse = donationByRequestId.get(reqIdStr);
     const reqCoords = normalizeGeoCoordinates(req.location?.coordinates);
     const distanceKm = calculateDistanceKm(donorCoordinates, reqCoords);
 
     return {
-      ...req,
       _id: reqIdStr,
+      requestId: req.requestId,
       hospitalId: req.hospitalId.toString(),
+      hospitalName: req.hospitalName,
+      address: req.address,
       location: {
         type: 'Point',
         coordinates: reqCoords,
       },
+      bloodGroup: req.bloodGroup,
+      quantity: req.quantity,
+      urgency: req.urgency,
+      radiusKm: req.radiusKm,
+      matchedDonorsCount: req.matchedDonorsCount ?? 0,
       distance: `${distanceKm.toFixed(1)} km`,
-      fulfilledBy: req.fulfilledBy ? req.fulfilledBy.toString() : undefined,
-      notifiedDonors: Array.isArray(req.notifiedDonors)
-        ? req.notifiedDonors.map((id) => id.toString())
-        : [],
       status: (donorResponse === 'accepted'
         ? 'accepted'
         : req.status) as RequestStatus,

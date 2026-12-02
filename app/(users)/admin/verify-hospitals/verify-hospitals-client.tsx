@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { verifyHospitalAction } from '@/actions/admin.actions';
 
-export type HospitalStatus = 'Pending' | 'Approved' | 'Rejected';
+export type HospitalStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended';
 
 export interface SerializedHospitalVerification {
   id: string;
@@ -21,6 +21,7 @@ const statusStyles: Record<HospitalStatus, string> = {
   Approved:
     'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400',
   Rejected: 'bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400',
+  Suspended: 'bg-zinc-200 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300',
 };
 
 export default function VerifyHospitalsClient({
@@ -30,6 +31,7 @@ export default function VerifyHospitalsClient({
 }) {
   const [hospitals, setHospitals] =
     useState<SerializedHospitalVerification[]>(initialHospitals);
+  const [pendingIds, setPendingIds] = useState<Set<string>>(() => new Set());
   const [filterStatus, setFilterStatus] = useState<string>('All');
   const [search, setSearch] = useState<string>('');
 
@@ -47,8 +49,15 @@ export default function VerifyHospitalsClient({
   });
 
   async function update(id: string, status: HospitalStatus) {
+    if (pendingIds.has(id)) return;
     const prevHospital = hospitals.find((h) => h.id === id);
     if (!prevHospital) return;
+
+    setPendingIds((prev) => {
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
 
     // Optimistic UI update
     setHospitals((hs) => hs.map((h) => (h.id === id ? { ...h, status } : h)));
@@ -60,21 +69,31 @@ export default function VerifyHospitalsClient({
           ? 'reject'
           : 'pending';
 
-    const res = await verifyHospitalAction(id, action);
-    if (!res.success) {
-      toast.error('Failed to update hospital verification status');
-      // Revert optimistic update
-      setHospitals((hs) =>
-        hs.map((h) =>
-          h.id === id ? { ...h, status: prevHospital.status } : h,
-        ),
-      );
-    } else {
-      toast.success(
-        status === 'Pending'
-          ? 'Verification reset to pending'
-          : `Hospital successfully ${status.toLowerCase()}`,
-      );
+    try {
+      const res = await verifyHospitalAction(id, action);
+      if (!res.success) {
+        toast.error(
+          res.error || 'Failed to update hospital verification status',
+        );
+        // Revert optimistic update
+        setHospitals((hs) =>
+          hs.map((h) =>
+            h.id === id ? { ...h, status: prevHospital.status } : h,
+          ),
+        );
+      } else {
+        toast.success(
+          status === 'Pending'
+            ? 'Verification reset to pending'
+            : `Hospital successfully ${status.toLowerCase()}`,
+        );
+      }
+    } finally {
+      setPendingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
     }
   }
 
@@ -93,7 +112,7 @@ export default function VerifyHospitalsClient({
       <div className="flex flex-wrap gap-3 mb-5">
         <input
           type="text"
-          placeholder="Search by facility, email or reg..."
+          placeholder="Search by facility, email or ID..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="border border-border rounded px-3 py-2 text-sm outline-none focus:border-border transition-colors w-64 bg-background"
@@ -107,6 +126,7 @@ export default function VerifyHospitalsClient({
           <option value="Pending">Pending</option>
           <option value="Approved">Approved</option>
           <option value="Rejected">Rejected</option>
+          <option value="Suspended">Suspended</option>
         </select>
       </div>
 
@@ -119,7 +139,7 @@ export default function VerifyHospitalsClient({
                   Hospital Name
                 </th>
                 <th className="px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                  Reg. Number
+                  Facility ID
                 </th>
                 <th className="px-5 py-3 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                   Email
@@ -176,24 +196,30 @@ export default function VerifyHospitalsClient({
                       {h.status === 'Pending' ? (
                         <div className="flex gap-2">
                           <button
+                            type="button"
+                            disabled={pendingIds.has(h.id)}
                             onClick={() => update(h.id, 'Approved')}
-                            className="text-xs font-medium bg-green-600 text-white px-2.5 py-1 rounded hover:bg-green-700 transition-colors shadow-sm hover:shadow-md cursor-pointer"
+                            className="text-xs font-medium bg-green-600 text-white px-2.5 py-1 rounded hover:bg-green-700 transition-colors shadow-sm hover:shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Approve
                           </button>
                           <button
+                            type="button"
+                            disabled={pendingIds.has(h.id)}
                             onClick={() => update(h.id, 'Rejected')}
-                            className="text-xs font-medium bg-background dark:bg-red-950/20 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 px-2.5 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/40 transition-colors shadow-sm hover:shadow-md cursor-pointer"
+                            className="text-xs font-medium bg-background dark:bg-red-950/20 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-900/50 px-2.5 py-1 rounded hover:bg-red-50 dark:hover:bg-red-900/40 transition-colors shadow-sm hover:shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                           >
                             Reject
                           </button>
                         </div>
                       ) : (
                         <button
+                          type="button"
+                          disabled={pendingIds.has(h.id)}
                           onClick={() => update(h.id, 'Pending')}
-                          className="text-xs font-medium bg-secondary text-secondary-foreground border border-border px-3 py-1.5 rounded-md hover:bg-secondary/80 transition-all hover:shadow-md active:scale-[0.98] cursor-pointer"
+                          className="text-xs font-medium bg-secondary text-secondary-foreground border border-border px-3 py-1.5 rounded-md hover:bg-secondary/80 transition-all hover:shadow-md active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Undo
+                          {pendingIds.has(h.id) ? 'Updating...' : 'Undo'}
                         </button>
                       )}
                     </td>
@@ -224,7 +250,7 @@ export default function VerifyHospitalsClient({
                         {h.name}
                       </h3>
                       <p className="text-xs font-mono text-muted-foreground mt-1">
-                        Reg: {h.regNo}
+                        Facility ID: {h.regNo}
                       </p>
                     </div>
                     <span
@@ -247,24 +273,30 @@ export default function VerifyHospitalsClient({
                     {h.status === 'Pending' ? (
                       <div className="flex gap-2 w-full sm:w-auto">
                         <button
+                          type="button"
+                          disabled={pendingIds.has(h.id)}
                           onClick={() => update(h.id, 'Approved')}
-                          className="flex-1 sm:flex-none text-xs font-medium bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 transition-colors shadow-sm cursor-pointer"
+                          className="flex-1 sm:flex-none text-xs font-medium bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Approve
                         </button>
                         <button
+                          type="button"
+                          disabled={pendingIds.has(h.id)}
                           onClick={() => update(h.id, 'Rejected')}
-                          className="flex-1 sm:flex-none text-xs font-medium bg-background text-red-600 border border-red-200 px-4 py-2 rounded hover:bg-red-50 transition-colors shadow-sm cursor-pointer"
+                          className="flex-1 sm:flex-none text-xs font-medium bg-background text-red-600 border border-red-200 px-4 py-2 rounded hover:bg-red-50 transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Reject
                         </button>
                       </div>
                     ) : (
                       <button
+                        type="button"
+                        disabled={pendingIds.has(h.id)}
                         onClick={() => update(h.id, 'Pending')}
-                        className="text-xs font-medium bg-secondary text-secondary-foreground border border-border px-4 py-2 rounded-md hover:bg-secondary/80 transition-all hover:shadow-md active:scale-[0.98] cursor-pointer"
+                        className="text-xs font-medium bg-secondary text-secondary-foreground border border-border px-4 py-2 rounded-md hover:bg-secondary/80 transition-all hover:shadow-md active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        Undo Action
+                        {pendingIds.has(h.id) ? 'Updating...' : 'Undo Action'}
                       </button>
                     )}
                   </div>

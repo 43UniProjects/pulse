@@ -16,23 +16,28 @@ async function AdminProfileContent() {
   const session = await validateRoleAccess('admin');
   await connectToDatabase();
 
-  let adminDoc = await Admin.findById(session.user.id).lean();
+  const adminDoc = await Admin.findByIdAndUpdate(
+    session.user.id,
+    {
+      $setOnInsert: {
+        _id: session.user.id,
+        fullName: session.user.name || 'System Administrator',
+        email: session.user.email,
+        phone: '',
+        role: 'superadmin',
+        status: 'active',
+        department: 'Operations',
+        lastLoginAt: session.session?.createdAt
+          ? new Date(session.session.createdAt)
+          : new Date(),
+        actionsLogged: 0,
+      },
+    },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+  ).lean();
 
   if (!adminDoc) {
-    const created = await Admin.create({
-      _id: session.user.id,
-      fullName: session.user.name || 'System Administrator',
-      email: session.user.email,
-      phone: '+94 77 000 0000',
-      role: 'superadmin',
-      status: 'active',
-      department: 'Operations',
-      lastLoginAt: session.session?.createdAt
-        ? new Date(session.session.createdAt)
-        : new Date(),
-      actionsLogged: 0,
-    });
-    adminDoc = created.toObject();
+    throw new Error('Unable to load administrator profile.');
   }
 
   const serializedAdmin = {

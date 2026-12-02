@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import {
   Activity,
@@ -37,6 +37,7 @@ export default function BloodIntakeModal({
   onSuccess,
 }: BloodIntakeModalProps) {
   const [isPending, startTransition] = useTransition();
+  const inFlightRef = useRef(false);
 
   // Form State
   const [units, setUnits] = useState<number>(1);
@@ -53,6 +54,7 @@ export default function BloodIntakeModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlightRef.current) return;
     setError(null);
 
     if (!batchNumber.trim()) {
@@ -78,27 +80,35 @@ export default function BloodIntakeModal({
       clinicalNotes: clinicalNotes.trim(),
     };
 
+    inFlightRef.current = true;
     startTransition(async () => {
-      const res = await completeBloodDonation(donationId, payload);
-      if (res.success) {
-        if (res.data?.quarantined) {
-          toast.warning(res.data.message);
+      try {
+        const res = await completeBloodDonation(donationId, payload);
+        if (res.success) {
+          if (res.data?.quarantined) {
+            toast.warning(res.data.message);
+          } else {
+            toast.success(
+              `Blood intake successfully recorded! 120-day medical recovery applied and thank-you email sent to ${donorName}.`,
+            );
+          }
+          onClose();
+          if (onSuccess) onSuccess();
         } else {
-          toast.success(
-            `Blood intake successfully recorded! 120-day medical recovery applied and thank-you email sent to ${donorName}.`,
-          );
+          setError(res.error || 'Failed to record blood collection intake.');
+          toast.error(res.error || 'Failed to record intake.');
         }
-        onClose();
-        if (onSuccess) onSuccess();
-      } else {
-        setError(res.error || 'Failed to record blood collection intake.');
-        toast.error(res.error || 'Failed to record intake.');
+      } finally {
+        inFlightRef.current = false;
       }
     });
   };
 
   return (
-    <Dialog.Root open={isOpen} onOpenChange={(open) => !open && onClose()}>
+    <Dialog.Root
+      open={isOpen}
+      onOpenChange={(open) => !open && !isPending && onClose()}
+    >
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm transition-opacity" />
         <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-full max-w-xl -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-card border border-border p-6 shadow-2xl focus:outline-none max-h-[90vh] overflow-y-auto">

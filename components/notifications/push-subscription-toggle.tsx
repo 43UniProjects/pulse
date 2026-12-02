@@ -68,32 +68,33 @@ export default function PushSubscriptionToggle({
   const [permission, setPermission] =
     useState<NotificationPermission>('default');
   const [isSubscribed, setIsSubscribed] = useState<boolean>(initialSubscribed);
+  const [isSyncingInitial, setIsSyncingInitial] = useState<boolean>(true);
   const [isUpdating, setIsUpdating] = useState<boolean>(false);
 
   useEffect(() => {
     let cancelled = false;
 
     async function syncSubscriptionState() {
-      const supported =
-        typeof window !== 'undefined' &&
-        'serviceWorker' in navigator &&
-        'PushManager' in window &&
-        'Notification' in window;
-
-      if (!supported) {
-        if (!cancelled) {
-          setSupportState('unsupported');
-          setIsSubscribed(false);
-        }
-        return;
-      }
-
-      if (!cancelled) {
-        setSupportState('supported');
-        setPermission(Notification.permission);
-      }
-
       try {
+        const supported =
+          typeof window !== 'undefined' &&
+          'serviceWorker' in navigator &&
+          'PushManager' in window &&
+          'Notification' in window;
+
+        if (!supported) {
+          if (!cancelled) {
+            setSupportState('unsupported');
+            setIsSubscribed(false);
+          }
+          return;
+        }
+
+        if (!cancelled) {
+          setSupportState('supported');
+          setPermission(Notification.permission);
+        }
+
         const registration = await navigator.serviceWorker.register('/sw.js', {
           scope: '/',
           updateViaCache: 'none',
@@ -120,6 +121,10 @@ export default function PushSubscriptionToggle({
         );
         if (!cancelled) {
           setIsSubscribed(false);
+        }
+      } finally {
+        if (!cancelled) {
+          setIsSyncingInitial(false);
         }
       }
     }
@@ -214,7 +219,7 @@ export default function PushSubscriptionToggle({
   }
 
   async function handleToggleChange(nextChecked: boolean) {
-    if (isUpdating || supportState !== 'supported') {
+    if (isSyncingInitial || isUpdating || supportState !== 'supported') {
       return;
     }
 
@@ -239,6 +244,7 @@ export default function PushSubscriptionToggle({
   }
 
   const isDisabled =
+    isSyncingInitial ||
     isUpdating ||
     supportState !== 'supported' ||
     (!isSubscribed && permission === 'denied');

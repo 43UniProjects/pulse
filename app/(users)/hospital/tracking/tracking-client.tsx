@@ -84,8 +84,13 @@ export default function HospitalTrackingClient({
 }: {
   initialRequests: TrackingRequestItem[];
 }) {
-  const [selectedRequest, setSelectedRequest] =
-    useState<TrackingRequestItem | null>(initialRequests[0] || null);
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(
+    initialRequests[0]?._id ?? null,
+  );
+  const selectedRequest =
+    initialRequests.find((req) => req._id === selectedRequestId) ??
+    initialRequests[0] ??
+    null;
 
   return (
     <div className="max-w-7xl mx-auto p-6 space-y-8">
@@ -128,7 +133,7 @@ export default function HospitalTrackingClient({
               {initialRequests.map((donationRequest) => (
                 <button
                   key={donationRequest._id}
-                  onClick={() => setSelectedRequest(donationRequest)}
+                  onClick={() => setSelectedRequestId(donationRequest._id)}
                   className={`w-full text-left p-4 rounded-lg border transition-all cursor-pointer ${
                     selectedRequest._id === donationRequest._id
                       ? 'border-primary bg-primary/5 shadow-sm'

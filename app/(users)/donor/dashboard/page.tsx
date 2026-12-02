@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { Suspense } from 'react';
 import {
   ShieldCheck,
-  MessageSquare,
+  Mail,
   Clock,
   MapPin,
   ChevronRight,
@@ -12,6 +12,7 @@ import {
   Droplet,
   Navigation,
 } from 'lucide-react';
+import mongoose from 'mongoose';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
@@ -54,7 +55,6 @@ type LeanDonationRequest = Pick<
   | 'notes'
   | 'matchedDonorsCount'
   | 'notifiedDonors'
-  | 'fulfilledBy'
   | 'createdAt'
   | 'updatedAt'
 >;
@@ -94,26 +94,31 @@ async function DonorDashboardContent() {
   const session = await validateRoleAccess('donor');
   await connectToDatabase();
 
-  let donor = await Donor.findById(session.user.id).lean();
+  const donor = await Donor.findByIdAndUpdate(
+    session.user.id,
+    {
+      $setOnInsert: {
+        _id: session.user.id,
+        fullName: session.user.name || '',
+        email: session.user.email,
+        phone: '',
+        bloodGroup: '',
+        dateOfBirth: null,
+        address: '',
+        location: { type: 'Point', coordinates: DEFAULT_COLOMBO_COORDS },
+        radiusPreferenceKm: 10,
+        isEligible: true,
+        isAvailable: true,
+        liveLocationSync: false,
+        smsAlertsEnabled: false,
+        emailAlertsEnabled: true,
+      },
+    },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+  ).lean();
 
   if (!donor) {
-    const created = await Donor.create({
-      _id: session.user.id,
-      fullName: session.user.name || '',
-      email: session.user.email,
-      phone: '',
-      bloodGroup: '',
-      dateOfBirth: null,
-      address: '',
-      location: { type: 'Point', coordinates: DEFAULT_COLOMBO_COORDS },
-      radiusPreferenceKm: 10,
-      isEligible: true,
-      isAvailable: true,
-      liveLocationSync: false,
-      smsAlertsEnabled: true,
-      emailAlertsEnabled: true,
-    });
-    donor = created.toObject();
+    throw new Error('Unable to load donor profile.');
   }
 
   // Calculate clinical eligibility (120 days waiting period)
@@ -139,32 +144,8 @@ async function DonorDashboardContent() {
   // Runtime read of VAPID public key keeps Docker builds functional without .env.local in build context
   const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || '';
 
-  const [
-    nearbyRequestsRaw,
-    notifiedRequestsRaw,
-    pushSubscriptionExists,
-    userDonationsRaw,
-  ] = await Promise.all([
-    canRespondToRequests && donor.bloodGroup
-      ? (DonationRequest.find(
-          buildNearbyRequestsNearSphereQuery({
-            donorBloodGroup: donor.bloodGroup,
-            donorCoordinates,
-            radiusKm: donorRadiusKm,
-          }),
-        )
-          .limit(10)
-          .lean() as Promise<LeanDonationRequest[]>)
-      : Promise.resolve<LeanDonationRequest[]>([]),
-    canRespondToRequests
-      ? (DonationRequest.find({
-          status: 'pending',
-          notifiedDonors: donor._id,
-        })
-          .sort({ createdAt: -1 })
-          .limit(10)
-          .lean() as Promise<LeanDonationRequest[]>)
-      : Promise.resolve<LeanDonationRequest[]>([]),
+  // Fetch donor's existing responses and push status first so we can exclude responded requests before .limit(10)
+  const [pushSubscriptionExists, userDonationsRaw] = await Promise.all([
     PushSubscription.exists({ donorId: donor._id }),
     Donation.find({ donorId: session.user.id })
       .select('requestId status')
@@ -172,40 +153,65 @@ async function DonorDashboardContent() {
   ]);
 
   const donationByRequestId = new Map<string, string>();
-  const excludedRequestIds = new Set<string>();
+  const excludedObjectIds: mongoose.Types.ObjectId[] = [];
+  const acceptedCommitmentIds: mongoose.Types.ObjectId[] = [];
 
   for (const d of userDonationsRaw) {
     if (d.requestId) {
       const reqIdStr = String(d.requestId);
       donationByRequestId.set(reqIdStr, d.status || '');
-      if (
-        d.status === 'declined' ||
-        d.status === 'completed' ||
-        d.status === 'quarantined'
-      ) {
-        excludedRequestIds.add(reqIdStr);
+      if (mongoose.Types.ObjectId.isValid(reqIdStr)) {
+        const oid = new mongoose.Types.ObjectId(reqIdStr);
+        if (d.status === 'accepted') {
+          acceptedCommitmentIds.push(oid);
+          excludedObjectIds.push(oid);
+        } else if (
+          d.status === 'declined' ||
+          d.status === 'completed' ||
+          d.status === 'quarantined'
+        ) {
+          excludedObjectIds.push(oid);
+        }
       }
     }
   }
 
-  // Always fetch active commitments this donor has accepted so they stay visible even during availability/eligibility notices
-  const acceptedCommitmentIds = Array.from(donationByRequestId.entries())
-    .filter(([, status]) => status === 'accepted')
-    .map(([id]) => id);
+  const excludedFilter =
+    excludedObjectIds.length > 0 ? { _id: { $nin: excludedObjectIds } } : {};
 
-  const acceptedRequestsRaw =
-    acceptedCommitmentIds.length > 0
-      ? ((await DonationRequest.find({
-          _id: { $in: acceptedCommitmentIds },
-          status: { $nin: ['completed', 'declined'] },
-        })
-          .sort({ createdAt: -1 })
-          .lean()) as LeanDonationRequest[])
-      : [];
-
-  const acceptedCommitmentSet = new Set(
-    acceptedRequestsRaw.map((req) => req._id.toString()),
-  );
+  const [nearbyRequestsRaw, notifiedRequestsRaw, acceptedRequestsRaw] =
+    await Promise.all([
+      canRespondToRequests && donor.bloodGroup
+        ? (DonationRequest.find({
+            ...buildNearbyRequestsNearSphereQuery({
+              donorBloodGroup: donor.bloodGroup,
+              donorCoordinates,
+              radiusKm: donorRadiusKm,
+            }),
+            ...excludedFilter,
+          })
+            .limit(10)
+            .lean() as Promise<LeanDonationRequest[]>)
+        : Promise.resolve<LeanDonationRequest[]>([]),
+      canRespondToRequests
+        ? (DonationRequest.find({
+            status: 'pending',
+            notifiedDonors: donor._id,
+            ...excludedFilter,
+          })
+            .sort({ createdAt: -1 })
+            .limit(10)
+            .lean() as Promise<LeanDonationRequest[]>)
+        : Promise.resolve<LeanDonationRequest[]>([]),
+      acceptedCommitmentIds.length > 0
+        ? (DonationRequest.find({
+            _id: { $in: acceptedCommitmentIds },
+            status: { $nin: ['completed', 'declined'] },
+          })
+            .sort({ createdAt: -1 })
+            .lean() as Promise<LeanDonationRequest[]>)
+        : Promise.resolve<LeanDonationRequest[]>([]),
+    ]);
 
   const serializeRequestCard = (
     req: LeanDonationRequest,
@@ -229,10 +235,6 @@ async function DonorDashboardContent() {
     distance: `${distanceKm.toFixed(1)} km`,
     notes: req.notes || '',
     matchedDonorsCount: req.matchedDonorsCount ?? 0,
-    notifiedDonors: Array.isArray(req.notifiedDonors)
-      ? req.notifiedDonors.map((donorId) => donorId.toString())
-      : [],
-    fulfilledBy: req.fulfilledBy ? req.fulfilledBy.toString() : undefined,
     timePosted: req.createdAt
       ? new Intl.DateTimeFormat('en-GB', {
           hour: '2-digit',
@@ -267,28 +269,7 @@ async function DonorDashboardContent() {
     10,
   );
 
-  // Filter out accepted commitments (shown above), declined/completed/quarantined, or requests created before donor registration
-  const donorCreatedAtTime = donor.createdAt
-    ? new Date(donor.createdAt).getTime()
-    : 0;
-
-  const filteredMatchedRequests = sortedMatchedRequests.filter(({ req }) => {
-    const reqIdStr = req._id.toString();
-    if (
-      excludedRequestIds.has(reqIdStr) ||
-      acceptedCommitmentSet.has(reqIdStr)
-    ) {
-      return false;
-    }
-
-    if (donorCreatedAtTime > 0 && req.createdAt) {
-      const reqCreatedTime = new Date(req.createdAt).getTime();
-      if (reqCreatedTime < donorCreatedAtTime) return false;
-    }
-    return true;
-  });
-
-  const activeRequests: DonationRequestEntity[] = filteredMatchedRequests.map(
+  const activeRequests: DonationRequestEntity[] = sortedMatchedRequests.map(
     ({ req, distanceKm }) => serializeRequestCard(req, distanceKm),
   );
 
@@ -328,23 +309,40 @@ async function DonorDashboardContent() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Status & Alerts */}
         <div className="space-y-6 lg:col-span-1">
-          {/* SMS alerts banner */}
+          {/* Email alerts card */}
           <div className="bg-card border border-border rounded-xl p-5 shadow-sm flex items-start gap-4">
             <div className="p-2 bg-primary/10 rounded-lg text-primary shrink-0 mt-0.5">
-              <MessageSquare className="w-5 h-5" />
+              <Mail className="w-5 h-5" />
             </div>
             <div>
               <div className="text-sm font-semibold text-foreground mb-1">
-                {donor.smsAlertsEnabled
-                  ? 'SMS alerts are on'
-                  : 'SMS alerts are off'}
+                {donor.emailAlertsEnabled
+                  ? 'Email alerts are on'
+                  : 'Email alerts are off'}
               </div>
               <div className="text-xs text-muted-foreground leading-relaxed">
-                We will text you the moment{' '}
-                <strong className="text-foreground">{donor.bloodGroup}</strong>{' '}
-                blood is needed within a{' '}
-                <span className="font-tabular">{donorRadiusKm}</span>km radius
-                of {donor.address}.
+                {donor.emailAlertsEnabled ? (
+                  <>
+                    We will email you the moment{' '}
+                    <strong className="text-foreground">
+                      {donor.bloodGroup || 'compatible'}
+                    </strong>{' '}
+                    blood is needed within a{' '}
+                    <span className="font-tabular">{donorRadiusKm}</span>km
+                    radius of {donor.address || 'your saved location'}.
+                  </>
+                ) : (
+                  <>
+                    Emergency email notifications are currently disabled.{' '}
+                    <Link
+                      href="/donor/profile"
+                      className="text-primary hover:underline underline-offset-4"
+                    >
+                      Enable in profile
+                    </Link>
+                    .
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -382,7 +380,9 @@ async function DonorDashboardContent() {
                 <p className="text-lg font-semibold text-foreground">
                   {isClinicallyEligible
                     ? 'Eligible to Donate'
-                    : 'Waiting Period Active'}
+                    : !donor.isEligible
+                      ? 'Verification Pending'
+                      : 'Waiting Period Active'}
                 </p>
                 <p
                   className={`text-xs font-medium ${
@@ -393,7 +393,9 @@ async function DonorDashboardContent() {
                 >
                   {isClinicallyEligible
                     ? 'Clearance active'
-                    : '4-month interval required'}
+                    : !donor.isEligible
+                      ? 'Hospital health verification required'
+                      : '4-month interval required'}
                 </p>
               </div>
             </div>
