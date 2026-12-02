@@ -42,6 +42,7 @@ export async function submitContactMessage(
 
   try {
     const contactPayload: Record<string, unknown> = {
+      department: validation.data.department,
       subject: validation.data.subject,
       message: validation.data.message,
       status: 'pending',
@@ -66,12 +67,13 @@ export async function submitContactMessage(
       contactPayload.targetAudience =
         roleTargetMap[userRole.toLowerCase()] || 'developer';
     } else {
-      // Guest User: Use validated form data directly
+      // Guest User: Map department selection to a valid CONTACT_TARGET enum
       contactPayload.userId = null;
       contactPayload.name = validation.data.name;
       contactPayload.email = validation.data.email;
       contactPayload.senderRole = 'guest';
-      contactPayload.targetAudience = validation.data.targetAudience;
+      contactPayload.targetAudience =
+        validation.data.department === 'technical' ? 'developer' : 'admin';
     }
 
     // 3. Database Operation

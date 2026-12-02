@@ -1,7 +1,16 @@
 'use client';
 
-import { useState, useActionState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Loader2, AlertCircle, X } from 'lucide-react';
+import { useState, useActionState, useEffect, useRef } from 'react';
+import { Dialog } from '@base-ui/react/dialog';
+import {
+  Plus,
+  Edit2,
+  Trash2,
+  Loader2,
+  AlertCircle,
+  AlertTriangle,
+  X,
+} from 'lucide-react';
 import {
   addFaq,
   updateFaq,
@@ -16,52 +25,209 @@ type FaqData = {
   answer: string;
 };
 
-export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
-  const [faqs, setFaqs] = useState<FaqData[]>(initialFaqs);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingFaq, setEditingFaq] = useState<FaqData | null>(null);
-
+function FaqFormDialog({
+  editingFaq,
+  onClose,
+}: {
+  editingFaq: FaqData | null;
+  onClose: () => void;
+}) {
+  const action = editingFaq ? updateFaq : addFaq;
   const [state, formAction, isPending] = useActionState<
     FaqActionState,
     FormData
-  >(editingFaq ? updateFaq : addFaq, {});
+  >(action, {});
+  const lastStateRef = useRef(state);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setFaqs(initialFaqs);
-  }, [initialFaqs]);
+    if (state === lastStateRef.current) return;
+    lastStateRef.current = state;
 
-  useEffect(() => {
     if (state.success) {
       toast.success(state.message);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setIsModalOpen(false);
-
-      setEditingFaq(null);
+      onClose();
     } else if (state.error) {
       toast.error(state.error);
     }
-  }, [state]);
+  }, [state, onClose]);
 
-  const handleDelete = async (id: string) => {
-    if (confirm('Are you sure you want to delete this FAQ?')) {
-      const result = await deleteFaq(id);
-      if (result.success) {
-        toast.success(result.message);
-      } else {
-        toast.error(result.error);
-      }
-    }
-  };
+  return (
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm" />
+        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2 bg-card rounded-xl shadow-lg border border-border overflow-hidden focus:outline-none">
+          <div className="flex justify-between items-center p-6 border-b border-border">
+            <Dialog.Title className="font-semibold text-xl">
+              {editingFaq ? 'Edit FAQ' : 'Add New FAQ'}
+            </Dialog.Title>
+            <Dialog.Close
+              onClick={onClose}
+              className="text-muted-foreground hover:text-foreground rounded-md p-1"
+            >
+              <X className="w-5 h-5" />
+              <span className="sr-only">Close</span>
+            </Dialog.Close>
+          </div>
+
+          <form action={formAction} className="p-6 flex flex-col gap-4">
+            {editingFaq && (
+              <input type="hidden" name="id" value={editingFaq._id} />
+            )}
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Question</label>
+              <input
+                type="text"
+                name="question"
+                defaultValue={editingFaq?.question || ''}
+                required
+                placeholder="e.g. How can I register?"
+                className="w-full h-10 px-3 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:border-primary transition-all"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-sm font-medium">Answer</label>
+              <textarea
+                name="answer"
+                defaultValue={editingFaq?.answer || ''}
+                required
+                rows={4}
+                placeholder="e.g. You can register by clicking the Register button..."
+                className="w-full p-3 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:border-primary transition-all resize-none"
+              />
+            </div>
+
+            {state?.error && (
+              <div className="flex items-start gap-2 p-3 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-md">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <p>{state.error}</p>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-3 mt-4">
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isPending}
+                className="px-4 py-2 text-sm font-medium text-foreground bg-secondary hover:bg-secondary/80 rounded-md transition-colors disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isPending}
+                className="px-4 py-2 flex items-center justify-center bg-primary text-primary-foreground text-sm font-medium rounded-md hover:bg-red-700 transition-colors disabled:opacity-50"
+              >
+                {isPending ? (
+                  <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                ) : null}
+                {editingFaq ? 'Update FAQ' : 'Save FAQ'}
+              </button>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function DeleteFaqConfirmDialog({
+  faq,
+  isDeleting,
+  onCancel,
+  onConfirm,
+}: {
+  faq: FaqData;
+  isDeleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog.Root
+      open
+      onOpenChange={(open) => !open && !isDeleting && onCancel()}
+    >
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm" />
+        <Dialog.Popup className="fixed left-1/2 top-1/2 z-50 w-full max-w-md -translate-x-1/2 -translate-y-1/2 bg-card rounded-xl shadow-lg border border-border p-6 space-y-4 focus:outline-none">
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-lg bg-destructive/10 text-destructive shrink-0">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div>
+              <Dialog.Title className="font-semibold text-lg text-foreground">
+                Delete FAQ
+              </Dialog.Title>
+              <Dialog.Description className="text-sm text-muted-foreground mt-1">
+                Are you sure you want to delete &ldquo;{faq.question}&rdquo;?
+                This action cannot be undone.
+              </Dialog.Description>
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              disabled={isDeleting}
+              className="px-4 py-2 text-sm font-medium text-foreground bg-secondary hover:bg-secondary/80 rounded-md transition-colors disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={onConfirm}
+              disabled={isDeleting}
+              className="px-4 py-2 inline-flex items-center justify-center bg-destructive text-destructive-foreground text-sm font-medium rounded-md hover:bg-destructive/90 transition-colors disabled:opacity-50"
+            >
+              {isDeleting && <Loader2 className="w-4 h-4 animate-spin mr-2" />}
+              Delete
+            </button>
+          </div>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
+  const [modalMode, setModalMode] = useState<'closed' | 'add' | 'edit'>(
+    'closed',
+  );
+  const [editingFaq, setEditingFaq] = useState<FaqData | null>(null);
+  const [faqToDelete, setFaqToDelete] = useState<FaqData | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const openAddModal = () => {
     setEditingFaq(null);
-    setIsModalOpen(true);
+    setModalMode('add');
   };
 
   const openEditModal = (faq: FaqData) => {
     setEditingFaq(faq);
-    setIsModalOpen(true);
+    setModalMode('edit');
+  };
+
+  const closeFormModal = () => {
+    setModalMode('closed');
+    setEditingFaq(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!faqToDelete) return;
+    setIsDeleting(true);
+    try {
+      const result = await deleteFaq(faqToDelete._id);
+      if (result.success) {
+        toast.success(result.message);
+        setFaqToDelete(null);
+      } else {
+        toast.error(result.error);
+      }
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -77,13 +243,13 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
           </button>
         </div>
 
-        {faqs.length === 0 ? (
+        {initialFaqs.length === 0 ? (
           <div className="text-center py-12 text-muted-foreground bg-secondary/30 rounded-lg border border-dashed border-border">
             No FAQs found. Add one to get started.
           </div>
         ) : (
           <div className="flex flex-col gap-4">
-            {faqs.map((faq) => (
+            {initialFaqs.map((faq) => (
               <div
                 key={faq._id}
                 className="p-4 border border-border rounded-lg bg-background hover:border-primary/30 transition-colors group"
@@ -97,18 +263,20 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
                       {faq.answer}
                     </p>
                   </div>
-                  <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                  <div className="flex gap-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                     <button
                       onClick={() => openEditModal(faq)}
                       className="p-2 text-muted-foreground hover:text-primary bg-secondary rounded-md transition-colors"
                       title="Edit"
+                      aria-label={`Edit FAQ ${faq.question}`}
                     >
                       <Edit2 className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => handleDelete(faq._id)}
+                      onClick={() => setFaqToDelete(faq)}
                       className="p-2 text-muted-foreground hover:text-red-500 bg-secondary rounded-md transition-colors"
                       title="Delete"
+                      aria-label={`Delete FAQ ${faq.question}`}
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -120,79 +288,21 @@ export default function FaqClient({ initialFaqs }: { initialFaqs: FaqData[] }) {
         )}
       </div>
 
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
-          <div className="bg-card w-full max-w-lg rounded-xl shadow-lg border border-border overflow-hidden">
-            <div className="flex justify-between items-center p-6 border-b border-border">
-              <h3 className="font-semibold text-xl">
-                {editingFaq ? 'Edit FAQ' : 'Add New FAQ'}
-              </h3>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {modalMode !== 'closed' && (
+        <FaqFormDialog
+          key={editingFaq?._id ?? 'create'}
+          editingFaq={editingFaq}
+          onClose={closeFormModal}
+        />
+      )}
 
-            <form action={formAction} className="p-6 flex flex-col gap-4">
-              {editingFaq && (
-                <input type="hidden" name="id" value={editingFaq._id} />
-              )}
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Question</label>
-                <input
-                  type="text"
-                  name="question"
-                  defaultValue={editingFaq?.question || ''}
-                  required
-                  placeholder="e.g. How can I register?"
-                  className="w-full h-10 px-3 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:border-primary transition-all"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Answer</label>
-                <textarea
-                  name="answer"
-                  defaultValue={editingFaq?.answer || ''}
-                  required
-                  rows={4}
-                  placeholder="e.g. You can register by clicking the Register button..."
-                  className="w-full p-3 rounded-md border border-border bg-background text-sm focus:ring-2 focus:ring-primary focus:border-primary transition-all resize-none"
-                />
-              </div>
-
-              {state?.error && (
-                <div className="flex items-start gap-2 p-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded-md">
-                  <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                  <p>{state.error}</p>
-                </div>
-              )}
-
-              <div className="flex justify-end gap-3 mt-4">
-                <button
-                  type="button"
-                  onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-sm font-medium text-foreground bg-secondary hover:bg-secondary/80 rounded-md transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isPending}
-                  className="px-4 py-2 flex items-center justify-center bg-primary text-primary-foreground text-sm font-medium rounded-md hover:bg-red-700 transition-colors disabled:opacity-50"
-                >
-                  {isPending ? (
-                    <Loader2 className="w-4 h-4 animate-spin mr-2" />
-                  ) : null}
-                  {editingFaq ? 'Update FAQ' : 'Save FAQ'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {faqToDelete && (
+        <DeleteFaqConfirmDialog
+          faq={faqToDelete}
+          isDeleting={isDeleting}
+          onCancel={() => setFaqToDelete(null)}
+          onConfirm={handleConfirmDelete}
+        />
       )}
     </>
   );

@@ -170,15 +170,15 @@ export default function ContactForm({ user }: ContactFormProps) {
 
         <div className="space-y-1.5">
           <label
-            htmlFor="targetAudience"
+            htmlFor="department"
             className="text-xs font-medium text-foreground block"
           >
             Department <span className="text-red-500">*</span>
           </label>
           <div className="relative">
             <select
-              id="targetAudience"
-              name="targetAudience"
+              id="department"
+              name="department"
               defaultValue=""
               className="w-full h-10 pl-9 pr-9 appearance-none rounded-md border border-border bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:border-primary transition-all cursor-pointer"
             >
@@ -192,11 +192,10 @@ export default function ContactForm({ user }: ContactFormProps) {
             <Building className="w-4 h-4 text-muted-foreground absolute left-3 top-3 opacity-70 pointer-events-none" />
             <ChevronDown className="w-4 h-4 text-muted-foreground absolute right-3 top-3 opacity-70 pointer-events-none" />
           </div>
-          {(clientErrors.targetAudience ||
-            state?.fieldErrors?.targetAudience) && (
+          {(clientErrors.department || state?.fieldErrors?.department) && (
             <p className="text-xs text-red-500">
-              {clientErrors.targetAudience?.[0] ||
-                state?.fieldErrors?.targetAudience?.[0]}
+              {clientErrors.department?.[0] ||
+                state?.fieldErrors?.department?.[0]}
             </p>
           )}
         </div>

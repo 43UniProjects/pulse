@@ -1,6 +1,7 @@
 'use server';
 
 import { z } from 'zod';
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { connectToDatabase } from '@/lib/db/connect';
@@ -11,10 +12,9 @@ import { auth } from '@/lib/auth/config';
 
 // Zod Schema based on AdminEntity Form requirements
 const adminSchema = z.object({
-  fullName: z.string().min(2, 'Name must be at least 2 characters'),
-  email: z.string().email('Invalid contact email address'),
-  phone: z.string().optional().or(z.literal('')),
-  department: z.string().min(2, 'Department is required'),
+  fullName: z.string().trim().min(2, 'Name must be at least 2 characters'),
+  phone: z.string().trim().optional().or(z.literal('')),
+  department: z.string().trim().min(2, 'Department is required'),
 });
 
 export type AdminActionState = {
@@ -41,7 +41,6 @@ export async function updateAdminProfile(
 
   const rawData = {
     fullName: formData.get('fullName'),
-    email: formData.get('email'),
     phone: formData.get('phone'),
     department: formData.get('department'),
   };
@@ -66,11 +65,24 @@ export async function updateAdminProfile(
   try {
     await connectToDatabase();
 
+    const dbUser = await User.findById(session.user.id)
+      .select('isActive')
+      .lean();
+    if (dbUser?.isActive === false) {
+      return {
+        success: false,
+        error: 'Your administrator account has been suspended.',
+      };
+    }
+
+    // Strict lock: enforce authenticated account email
+    const lockedEmail = session.user.email;
+
     await Admin.findByIdAndUpdate(
       session.user.id,
       {
         fullName: validatedData.data.fullName,
-        email: validatedData.data.email,
+        email: lockedEmail,
         phone: validatedData.data.phone || undefined,
         department: validatedData.data.department,
         $inc: { actionsLogged: 1 },
@@ -84,6 +96,7 @@ export async function updateAdminProfile(
 
     await User.findByIdAndUpdate(session.user.id, {
       name: validatedData.data.fullName,
+      profileCompleted: true,
     });
 
     revalidatePath('/admin/profile');
@@ -113,29 +126,56 @@ export async function verifyHospitalAction(
     return { success: false, error: 'Unauthorized' };
   }
 
-  await connectToDatabase();
+  if (!mongoose.Types.ObjectId.isValid(hospitalId)) {
+    return { success: false, error: 'Invalid hospital identifier.' };
+  }
 
-  const newStatus =
-    action === 'approve'
-      ? 'verified'
-      : action === 'reject'
-        ? 'rejected'
-        : 'pending';
+  try {
+    await connectToDatabase();
 
-  await Hospital.findByIdAndUpdate(hospitalId, {
-    verificationStatus: newStatus,
-    verifiedAt: newStatus === 'verified' ? new Date() : null,
-    verifiedBy: newStatus === 'verified' ? session.user.id : null,
-  });
+    const currentAdmin = await User.findById(session.user.id)
+      .select('isActive')
+      .lean();
+    if (currentAdmin?.isActive === false) {
+      return { success: false, error: 'Account suspended.' };
+    }
 
-  await Admin.findByIdAndUpdate(session.user.id, {
-    $inc: { actionsLogged: 1 },
-  });
+    const newStatus =
+      action === 'approve'
+        ? 'verified'
+        : action === 'reject'
+          ? 'rejected'
+          : 'pending';
 
-  revalidatePath('/admin/verify-hospitals');
-  revalidatePath('/admin/dashboard');
+    const updatedHospital = await Hospital.findByIdAndUpdate(
+      hospitalId,
+      {
+        verificationStatus: newStatus,
+        verifiedAt: newStatus === 'verified' ? new Date() : null,
+        verifiedBy: newStatus === 'verified' ? session.user.id : null,
+      },
+      { returnDocument: 'after' },
+    );
 
-  return { success: true };
+    if (!updatedHospital) {
+      return { success: false, error: 'Hospital record not found.' };
+    }
+
+    await Admin.findByIdAndUpdate(session.user.id, {
+      $inc: { actionsLogged: 1 },
+    });
+
+    revalidatePath('/admin/verify-hospitals');
+    revalidatePath('/admin/dashboard');
+
+    return { success: true };
+  } catch (error: unknown) {
+    console.error('[Action: verifyHospitalAction]', error);
+    return {
+      success: false,
+      error: 'Failed to update hospital verification status.',
+    };
+  }
 }
 
 export async function toggleUserStatusAction(
@@ -150,6 +190,10 @@ export async function toggleUserStatusAction(
     return { success: false, error: 'Unauthorized' };
   }
 
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    return { success: false, error: 'Invalid user identifier.' };
+  }
+
   if (userId === session.user.id) {
     return {
       success: false,
@@ -157,18 +201,45 @@ export async function toggleUserStatusAction(
     };
   }
 
-  await connectToDatabase();
+  try {
+    await connectToDatabase();
 
-  await User.findByIdAndUpdate(userId, {
-    isActive,
-  });
+    const currentAdmin = await User.findById(session.user.id)
+      .select('isActive')
+      .lean();
+    if (currentAdmin?.isActive === false) {
+      return { success: false, error: 'Account suspended.' };
+    }
 
-  await Admin.findByIdAndUpdate(session.user.id, {
-    $inc: { actionsLogged: 1 },
-  });
+    const updatedUser = await User.findByIdAndUpdate(
+      userId,
+      { isActive },
+      { returnDocument: 'after' },
+    );
 
-  revalidatePath('/admin/manage-users');
-  revalidatePath('/admin/dashboard');
+    if (!updatedUser) {
+      return { success: false, error: 'User account not found.' };
+    }
 
-  return { success: true };
+    if (updatedUser.role === 'admin') {
+      await Admin.findByIdAndUpdate(userId, {
+        status: isActive ? 'active' : 'suspended',
+      });
+    }
+
+    await Admin.findByIdAndUpdate(session.user.id, {
+      $inc: { actionsLogged: 1 },
+    });
+
+    revalidatePath('/admin/manage-users');
+    revalidatePath('/admin/dashboard');
+
+    return { success: true };
+  } catch (error: unknown) {
+    console.error('[Action: toggleUserStatusAction]', error);
+    return {
+      success: false,
+      error: 'Failed to update user account status.',
+    };
+  }
 }
