@@ -60,7 +60,7 @@ export default async function HomePage() {
 
             <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto md:mx-0 leading-relaxed mb-10">
               Pulse connects hospitals with verified nearby donors the moment an
-              emergency occurs—reducing response time from hours to minutes.
+              emergency occurs and reduces response time from hours to minutes.
             </p>
 
             {/* Action Bar 01: Dynamic based on authentication */}
