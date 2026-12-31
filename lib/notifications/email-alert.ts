@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { transporter } from '@/lib/mail';
+import { escapeHtml } from '@/lib/utils';
 import type { BloodGroup } from '@/types/common.type';
 import type { RequestUrgency } from '@/types/donor-request.type';
 
@@ -50,22 +51,7 @@ export interface EmailDispatchResult {
   skipped?: boolean;
 }
 
-const HTML_ESCAPE_MAP: Record<string, string> = {
-  '&': '&amp;',
-  '<': '&lt;',
-  '>': '&gt;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
 let cachedLogoBase64: string | null = null;
-
-/**
- * Escapes HTML special characters to prevent HTML injection in email templates.
- */
-export function escapeHtml(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => HTML_ESCAPE_MAP[char] ?? char);
-}
 
 function getLogoBase64(): string {
   if (cachedLogoBase64 !== null) {

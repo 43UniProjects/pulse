@@ -23,6 +23,7 @@ export interface DonationRequestEntity {
   location: IGeoPoint; // Unified GeoJSON Point for radius matching against donors
   bloodGroup: BloodGroup; // Required blood type compatibility
   quantity: Units; // Quantity needed (e.g., 2)
+  committedUnits?: number; // Units reserved by accepted/completed donor commitments
   urgency: RequestUrgency; // Urgency level (critical, high, normal)
   status: RequestStatus; // Lifecycle status (pending, accepted, completed, declined)
   radiusKm: number; // Broadcast radius set by hospital (e.g., 10 km)
@@ -31,7 +32,6 @@ export interface DonationRequestEntity {
   notes: string; // Clinical instructions and emergency details
   matchedDonorsCount?: number; // Count of notified donors within the target radius
   notifiedDonors?: string[]; // References to matched donors notified for this request
-  fulfilledBy?: string; // Reference to the donor who accepted/completed the request
   createdAt: string; // ISO timestamp of request creation
   updatedAt: string; // ISO timestamp of last update
 }

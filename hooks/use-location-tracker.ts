@@ -6,7 +6,6 @@ import { shouldSyncLocation } from '@/lib/geo';
 import {
   GeolocationPermissionState,
   ILocationCoordinates,
-  ILocationSyncState,
 } from '@/types/location.type';
 
 export interface UseLocationTrackerOptions {
@@ -22,15 +21,8 @@ const RETRY_BACKOFF_MS = 60 * 1000; // 60 seconds backoff on failed sync
 export function useLocationTracker({
   liveLocationSync = false,
 }: UseLocationTrackerOptions = {}) {
-  // Main sync and tracking states
-  const [coords, setCoords] = useState<ILocationCoordinates | null>(null);
-  const [hasGpsFix, setHasGpsFix] = useState<boolean>(false);
-  const [isWatching, setIsWatching] = useState<boolean>(false);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [permissionStatus, setPermissionStatus] =
     useState<GeolocationPermissionState>('prompt');
-  const [lastSyncedAt, setLastSyncedAt] = useState<Date | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   // Mutable refs to track coordinates, sync timestamps, and backoff without triggering rerenders
   const lastSyncedCoordsRef = useRef<ILocationCoordinates | null>(null);
@@ -74,11 +66,14 @@ export function useLocationTracker({
     };
   }, []);
 
-  // Single-shot GPS position request (for explicit user gesture like "Detect Location" button)
+  // Single-shot GPS position request (for explicit user gesture)
   const requestLocation =
     useCallback(async (): Promise<ILocationCoordinates | null> => {
-      if (typeof window === 'undefined' || !('geolocation' in navigator)) {
-        setError('Geolocation is not supported by your browser.');
+      if (
+        typeof window === 'undefined' ||
+        !('geolocation' in navigator) ||
+        isSyncingRef.current
+      ) {
         return null;
       }
 
@@ -90,38 +85,28 @@ export function useLocationTracker({
               latitude: position.coords.latitude,
             };
 
-            setCoords(newCoords);
-            setHasGpsFix(true);
-            setError(null);
-
-            // Sync initial fix to MongoDB
-            try {
-              setIsSyncing(true);
-              isSyncingRef.current = true;
-              const res = await syncDonorLocation(newCoords);
-              if (res.success) {
-                const now = new Date();
-                lastSyncedCoordsRef.current = newCoords;
-                lastSyncedTimeRef.current = now;
-                lastFailedSyncTimeRef.current = null;
-                setLastSyncedAt(now);
-              } else if (res.error) {
+            if (!isSyncingRef.current) {
+              try {
+                isSyncingRef.current = true;
+                const res = await syncDonorLocation(newCoords);
+                if (res.success) {
+                  lastSyncedCoordsRef.current = newCoords;
+                  lastSyncedTimeRef.current = new Date();
+                  lastFailedSyncTimeRef.current = null;
+                } else {
+                  lastFailedSyncTimeRef.current = Date.now();
+                }
+              } catch (err: unknown) {
                 lastFailedSyncTimeRef.current = Date.now();
-                setError(res.error);
+                console.error('[LocationTracker] Initial sync failed:', err);
+              } finally {
+                isSyncingRef.current = false;
               }
-            } catch (err: unknown) {
-              lastFailedSyncTimeRef.current = Date.now();
-              console.error('[LocationTracker] Initial sync failed:', err);
-            } finally {
-              setIsSyncing(false);
-              isSyncingRef.current = false;
             }
 
             resolve(newCoords);
           },
-          (geoError) => {
-            setHasGpsFix(false);
-            setError(geoError.message);
+          () => {
             resolve(null);
           },
           {
@@ -149,10 +134,6 @@ export function useLocationTracker({
           longitude: position.coords.longitude,
           latitude: position.coords.latitude,
         };
-        setCoords(newCoords);
-        setHasGpsFix(true);
-        setIsWatching(true);
-        setError(null);
 
         // Check 200m or 15-minute battery-saving threshold
         const shouldSync = shouldSyncLocation(
@@ -171,33 +152,23 @@ export function useLocationTracker({
         if (shouldSync && !isSyncingRef.current && !isBackingOff) {
           try {
             isSyncingRef.current = true;
-            setIsSyncing(true);
-
             const res = await syncDonorLocation(newCoords);
             if (res.success) {
-              const now = new Date();
               lastSyncedCoordsRef.current = newCoords;
-              lastSyncedTimeRef.current = now;
+              lastSyncedTimeRef.current = new Date();
               lastFailedSyncTimeRef.current = null;
-              setLastSyncedAt(now);
-            } else if (res.error) {
+            } else {
               lastFailedSyncTimeRef.current = Date.now();
-              setError(res.error);
             }
           } catch (syncErr: unknown) {
             lastFailedSyncTimeRef.current = Date.now();
             console.error('[LocationTracker] Throttled sync failed:', syncErr);
           } finally {
             isSyncingRef.current = false;
-            setIsSyncing(false);
           }
         }
       },
-      (geoError) => {
-        setHasGpsFix(false);
-        setIsWatching(false);
-        setError(geoError.message);
-      },
+      () => {},
       {
         enableHighAccuracy: true,
         timeout: 10000,
@@ -207,22 +178,11 @@ export function useLocationTracker({
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
-      setIsWatching(false);
     };
   }, [liveLocationSync]);
 
-  const state: ILocationSyncState = {
-    coords,
-    hasGpsFix,
-    isWatching,
-    isSyncing,
-    permissionStatus,
-    lastSyncedAt,
-    error,
-  };
-
   return {
-    ...state,
+    permissionStatus,
     requestLocation,
   };
 }

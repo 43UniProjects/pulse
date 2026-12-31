@@ -1,6 +1,12 @@
 'use client';
 
-import { useState, useEffect, useRef, Suspense } from 'react';
+import {
+  useState,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  Suspense,
+} from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Activity, Loader2, AlertCircle } from 'lucide-react';
@@ -19,16 +25,32 @@ function LoginFormContent() {
   const redirectInitiated = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
 
+  const isHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false,
+  );
   const [isPending, setIsPending] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   // Automatically redirect already-authenticated users to their dashboard
   useEffect(() => {
-    if (session?.user && !redirectInitiated.current) {
+    if (
+      session?.user &&
+      session.user.isActive !== false &&
+      !redirectInitiated.current
+    ) {
       redirectInitiated.current = true;
       const userRole = session.user.role || 'donor';
-      router.replace(`/${userRole}/dashboard`);
+      if (
+        (userRole === 'donor' || userRole === 'hospital') &&
+        session.user.profileCompleted === false
+      ) {
+        router.replace(`/${userRole}/profile?setup=true`);
+      } else {
+        router.replace(`/${userRole}/dashboard`);
+      }
     }
   }, [session, router]);
 
@@ -115,21 +137,31 @@ function LoginFormContent() {
         return;
       }
 
+      if (data?.user?.isActive === false) {
+        await authClient.signOut();
+        const suspendedMessage =
+          'Your account has been suspended. Please contact support for assistance.';
+        setGlobalError(suspendedMessage);
+        toast.error(suspendedMessage);
+        setIsPending(false);
+        return;
+      }
+
       toast.success('Logged in successfully!');
       setIsPending(false);
       formRef.current?.reset();
 
       const userRole = data?.user?.role;
-      const isActive = data?.user?.isActive;
+      const profileCompleted = data?.user?.profileCompleted;
 
       if (userRole === 'donor') {
-        if (isActive === false) {
+        if (profileCompleted === false) {
           router.push('/donor/profile?setup=true');
         } else {
           router.push('/donor/dashboard');
         }
       } else if (userRole === 'hospital') {
-        if (isActive === false) {
+        if (profileCompleted === false) {
           router.push('/hospital/profile?setup=true');
         } else {
           router.push('/hospital/dashboard');
@@ -199,7 +231,7 @@ function LoginFormContent() {
 
         <button
           type="submit"
-          disabled={isPending}
+          disabled={isPending || !isHydrated}
           className="w-full h-10 mt-2 flex items-center justify-center rounded-md bg-primary text-primary-foreground text-sm font-semibold hover:bg-primary/90 transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 focus:ring-offset-background disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isPending ? (

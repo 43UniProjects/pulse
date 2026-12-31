@@ -7,6 +7,11 @@ import { validateRoleAccess } from '@/lib/auth/guard';
 const HOSPITAL_LINKS = [
   { name: 'Dashboard', href: '/hospital/dashboard' },
   { name: 'Post Request', href: '/hospital/post-request' },
+  {
+    name: 'Live Tracking',
+    href: '/hospital/tracking',
+    matchPath: '/hospital/tracking',
+  },
   { name: 'Registered Donors', href: '/hospital/donors' },
   { name: 'Profile', href: '/hospital/profile' },
 ];
@@ -28,7 +33,7 @@ async function HospitalLayoutContent({
         <DashboardSidebar
           roleLabel="Clinical Facility"
           userName={session.user.name || 'Clinical Facility'}
-          isDeactivated={!session.user.isActive}
+          isDeactivated={!session.user.profileCompleted}
           links={HOSPITAL_LINKS}
         />
         <main className="flex-1 bg-background px-4 pb-4 md:p-8 lg:px-12 w-full">

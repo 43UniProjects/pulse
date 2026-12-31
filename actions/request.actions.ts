@@ -1,5 +1,6 @@
 'use server';
 
+import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { Types } from 'mongoose';
 import { revalidatePath } from 'next/cache';
@@ -8,6 +9,7 @@ import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
 import { Hospital } from '@/lib/models/hospital.model';
 import { DonationRequest } from '@/lib/models/donation-request.model';
+import { User } from '@/lib/models/user.model';
 import {
   buildEligibleDonorNearSphereQuery,
   calculateDistanceKm,
@@ -29,15 +31,9 @@ const ALLOWED_RADII_KM = [5, 10, 20] as const;
 const MAX_REQUEST_ID_ATTEMPTS = 5;
 
 /**
- * Isolated emergency email recipient policy.
- *
- * PENDING TEAM CONFIRMATION:
- * `DonorSchema.emailAlertsEnabled` currently defaults to `false` (described in
- * Donor Profile as non-critical updates/reminders), whereas Issue #58 dispatches
- * emergency email alerts to matched donors. To avoid silently overriding donor
- * preferences, this filter currently respects `donor.emailAlertsEnabled === true`.
- * Update `ENFORCE_EMAIL_ALERTS_OPT_IN` in this single location once the team
- * confirms whether emergency alerts should bypass the opt-in flag.
+ * Emergency email recipient policy:
+ * `DonorSchema.emailAlertsEnabled` defaults to `true`, allowing donors to
+ * opt out from emergency email alerts in their notification preferences.
  */
 const ENFORCE_EMAIL_ALERTS_OPT_IN = true;
 
@@ -89,6 +85,7 @@ interface MatchedDonorRecord {
   fullName?: string;
   email?: string;
   emailAlertsEnabled?: boolean;
+  radiusPreferenceKm?: number;
   location?: {
     coordinates?: number[];
   };
@@ -129,12 +126,8 @@ function selectEmergencyEmailRecipients(matchedDonors: MatchedDonorRecord[]): {
   return { recipients, optedOutCount };
 }
 
-function generateRequestCode(attempt: number): string {
-  if (attempt === 0) {
-    return `REQ-${Date.now().toString().slice(-6)}`;
-  }
-  const randomSuffix = Math.floor(100000 + Math.random() * 900000).toString();
-  return `REQ-${randomSuffix}`;
+function generateRequestCode(): string {
+  return `REQ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 }
 
 function isDuplicateKeyError(error: unknown): boolean {
@@ -217,9 +210,38 @@ export async function createDonationRequest(
       radiusKm,
     });
 
-    const eligibleDonors = (await Donor.find(
+    const candidateDonors = (await Donor.find(
       donorQuery,
     ).lean()) as unknown as MatchedDonorRecord[];
+
+    const candidateIds = candidateDonors.map((donor) => donor._id);
+    const activeUsers =
+      candidateIds.length > 0
+        ? await User.find({
+            _id: { $in: candidateIds },
+            isActive: true,
+            role: 'donor',
+          })
+            .select('_id')
+            .lean()
+        : [];
+
+    const activeUserIdSet = new Set(
+      activeUsers.map((user) => user._id.toString()),
+    );
+
+    const eligibleDonors = candidateDonors.filter((donor) => {
+      if (!activeUserIdSet.has(donor._id.toString())) {
+        return false;
+      }
+
+      const donorRadiusPreference = donor.radiusPreferenceKm ?? 10;
+      const distanceKm = calculateDistanceKm(
+        hospitalCoordinates,
+        normalizeCoordinates(donor.location?.coordinates),
+      );
+      return distanceKm <= donorRadiusPreference;
+    });
 
     const matchedDonorIds = eligibleDonors.map((donor) => donor._id);
 
@@ -229,7 +251,7 @@ export async function createDonationRequest(
     } | null = null;
 
     for (let attempt = 0; attempt < MAX_REQUEST_ID_ATTEMPTS; attempt += 1) {
-      const requestIdCode = generateRequestCode(attempt);
+      const requestIdCode = generateRequestCode();
       try {
         const doc = await DonationRequest.create({
           requestId: requestIdCode,
@@ -270,9 +292,20 @@ export async function createDonationRequest(
       throw new Error('Failed to generate a unique request identifier.');
     }
 
-    await Hospital.findByIdAndUpdate(session.user.id, {
-      $inc: { activeRequestsCount: 1 },
-    });
+    try {
+      const activeRequestsCount = await DonationRequest.countDocuments({
+        hospitalId: session.user.id,
+        status: { $in: ['pending', 'accepted', 'in_transit'] },
+      });
+      await Hospital.findByIdAndUpdate(session.user.id, {
+        $set: { activeRequestsCount },
+      });
+    } catch (syncError) {
+      console.error(
+        '[Action: createDonationRequest] Failed to sync activeRequestsCount:',
+        syncError,
+      );
+    }
 
     const requestObjectId = createdRequest._id.toString();
 
@@ -360,6 +393,8 @@ export async function createDonationRequest(
 
     revalidatePath('/hospital/dashboard');
     revalidatePath('/hospital/tracking');
+    revalidatePath('/hospital/profile');
+    revalidatePath('/admin/dashboard');
     revalidatePath('/donor/dashboard');
     revalidatePath('/donor/requests');
 

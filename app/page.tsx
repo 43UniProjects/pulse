@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { headers } from 'next/headers';
@@ -14,19 +15,116 @@ import Footer from '@/components/footer';
 import Header from '@/components/header/main';
 import { auth } from '@/lib/auth/config';
 
-export default async function HomePage() {
+async function HomeHeader() {
   const session = await auth.api.getSession({
     headers: await headers(),
   });
+  return <Header session={session} />;
+}
 
-  // Determine the correct dashboard route based on role
+async function HeroActions() {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
+  const dashboardHref = session?.user?.role
+    ? `/${session.user.role}/dashboard`
+    : null;
+
+  if (session && dashboardHref) {
+    return (
+      <Link
+        href={dashboardHref}
+        className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-all shadow-lg shadow-primary/20"
+      >
+        <LayoutDashboard className="w-4 h-4 mr-2" />
+        Return to Dashboard
+      </Link>
+    );
+  }
+
+  return (
+    <>
+      <Link
+        href="/register?type=donor"
+        className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-all shadow-lg shadow-primary/20"
+      >
+        Register as Donor
+        <ArrowRight className="w-4 h-4 ml-2" />
+      </Link>
+      <Link
+        href="/register?type=hospital"
+        className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-card border border-border text-foreground font-medium hover:bg-secondary hover:border-foreground/30 transition-all"
+      >
+        Register as Hospital
+      </Link>
+    </>
+  );
+}
+
+async function BottomCtaSection() {
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
   const dashboardHref = session?.user?.role
     ? `/${session.user.role}/dashboard`
     : null;
 
   return (
+    <div className="max-w-4xl mx-auto px-6 text-center">
+      <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground mb-4">
+        {session ? 'Welcome back to Pulse' : 'Ready to save lives?'}
+      </h2>
+      <p className="text-sm sm:text-base text-muted-foreground mb-8">
+        {session
+          ? 'Access your dashboard to manage your account and view emergency broadcasts.'
+          : 'Join verified donors and medical institutions already integrated onto the Pulse network.'}
+      </p>
+      <div className="flex flex-wrap items-center justify-center gap-4">
+        {session && dashboardHref ? (
+          <Link
+            href={dashboardHref}
+            className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
+          >
+            <LayoutDashboard className="w-4 h-4 mr-2" />
+            Go to Dashboard
+          </Link>
+        ) : (
+          <>
+            <Link
+              href="/register?type=donor"
+              className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
+            >
+              Register as Donor
+            </Link>
+            <Link
+              href="/register?type=hospital"
+              className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-card border border-border text-foreground text-sm font-medium hover:bg-secondary transition-colors"
+            >
+              Register as Hospital
+            </Link>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ActionButtonsFallback() {
+  return (
+    <div className="flex flex-col sm:flex-row items-center justify-center md:justify-start gap-4">
+      <div className="h-11 w-44 rounded-md bg-muted animate-pulse" />
+      <div className="h-11 w-44 rounded-md bg-muted animate-pulse" />
+    </div>
+  );
+}
+
+export default function HomePage() {
+  return (
     <>
-      <Header session={session} />
+      <Suspense fallback={<Header />}>
+        <HomeHeader />
+      </Suspense>
+
       {/* Hero Section */}
       <section className="relative overflow-hidden min-h-[calc(100vh-4rem)] flex items-center justify-center border-b border-border py-12">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,var(--tw-gradient-stops))] from-primary/10 via-transparent to-transparent pointer-events-none" />
@@ -65,31 +163,9 @@ export default async function HomePage() {
 
             {/* Action Bar 01: Dynamic based on authentication */}
             <div className="flex flex-col sm:flex-row items-center justify-center md:justify-start gap-4">
-              {session ? (
-                <Link
-                  href={dashboardHref!}
-                  className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-all shadow-lg shadow-primary/20"
-                >
-                  <LayoutDashboard className="w-4 h-4 mr-2" />
-                  Return to Dashboard
-                </Link>
-              ) : (
-                <>
-                  <Link
-                    href="/register?type=donor"
-                    className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-all shadow-lg shadow-primary/20"
-                  >
-                    Register as Donor
-                    <ArrowRight className="w-4 h-4 ml-2" />
-                  </Link>
-                  <Link
-                    href="/register?type=hospital"
-                    className="w-full sm:w-auto inline-flex items-center justify-center h-11 px-6 rounded-md bg-card border border-border text-foreground font-medium hover:bg-secondary hover:border-foreground/30 transition-all"
-                  >
-                    Register as Hospital
-                  </Link>
-                </>
-              )}
+              <Suspense fallback={<ActionButtonsFallback />}>
+                <HeroActions />
+              </Suspense>
             </div>
           </div>
 
@@ -148,7 +224,7 @@ export default async function HomePage() {
       {/* How it works section */}
       <section className="py-24 max-w-7xl mx-auto px-6">
         <div className="text-center max-w-xl mx-auto mb-16">
-          <span className="text-s font-mono uppercase tracking-widest text-primary mb-2 block">
+          <span className="text-xs font-mono uppercase tracking-widest text-primary mb-2 block">
             A Simple Process
           </span>
           <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
@@ -227,42 +303,13 @@ export default async function HomePage() {
 
       {/* Action Bar 02: Dynamic based on authentication */}
       <section className="border-t border-border bg-card/20 py-20">
-        <div className="max-w-4xl mx-auto px-6 text-center">
-          <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground mb-4">
-            {session ? 'Welcome back to Pulse' : 'Ready to save lives?'}
-          </h2>
-          <p className="text-sm sm:text-base text-muted-foreground mb-8">
-            {session
-              ? 'Access your dashboard to manage your account and view emergency broadcasts.'
-              : 'Join verified donors and medical institutions already integrated onto the Pulse network.'}
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-4">
-            {session ? (
-              <Link
-                href={dashboardHref!}
-                className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
-              >
-                <LayoutDashboard className="w-4 h-4 mr-2" />
-                Go to Dashboard
-              </Link>
-            ) : (
-              <>
-                <Link
-                  href="/register?type=donor"
-                  className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
-                >
-                  Register as Donor
-                </Link>
-                <Link
-                  href="/register?type=hospital"
-                  className="inline-flex items-center justify-center h-10 px-5 rounded-md bg-card border border-border text-foreground text-sm font-medium hover:bg-secondary transition-colors"
-                >
-                  Register as Hospital
-                </Link>
-              </>
-            )}
-          </div>
-        </div>
+        <Suspense
+          fallback={
+            <div className="max-w-4xl mx-auto px-6 text-center h-32 animate-pulse" />
+          }
+        >
+          <BottomCtaSection />
+        </Suspense>
       </section>
       <Footer />
     </>

@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useTheme } from 'next-themes';
@@ -21,26 +22,40 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { NAV_LINKS } from '@/types/common.type';
+import type { auth } from '@/lib/auth/config';
 import { authClient } from '@/lib/auth/client';
 
+type AppSession = typeof auth.$Infer.Session | null;
+
 interface HeaderProps {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  session?: any;
+  session?: AppSession;
 }
 
 export default function Header({ session: initialSession }: HeaderProps = {}) {
   const router = useRouter();
   const { resolvedTheme, setTheme } = useTheme();
 
-  // Secure client-side session fetching
-  const { data: clientSession } = authClient.useSession();
-  const session = clientSession !== undefined ? clientSession : initialSession;
+  // Prefer fresh server initialSession while respecting client sign-out
+  const { data: clientSession, isPending: isSessionPending } =
+    authClient.useSession();
+  const [hasSignedOut, setHasSignedOut] = useState(false);
+
+  let session: AppSession = null;
+  if (!hasSignedOut) {
+    if (initialSession !== undefined) {
+      session =
+        !isSessionPending && clientSession === null ? null : initialSession;
+    } else {
+      session = (clientSession as AppSession) ?? null;
+    }
+  }
 
   const dashboardHref = session?.user?.role
     ? `/${session.user.role}/dashboard`
     : '/login';
 
   const handleLogout = async () => {
+    setHasSignedOut(true);
     try {
       await authClient.signOut({
         fetchOptions: {
@@ -205,7 +220,7 @@ export default function Header({ session: initialSession }: HeaderProps = {}) {
             ) : (
               /* Mobile Drawer (Only shown for Guests when not logged in) */
               <div className="sm:hidden">
-                <MobileMenu session={session} dashboardHref={dashboardHref} />
+                <MobileMenu />
               </div>
             )}
           </nav>

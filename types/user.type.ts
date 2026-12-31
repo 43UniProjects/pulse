@@ -10,7 +10,7 @@ export interface UserEntity {
 
   role: UserRole;
   isActive: boolean;
-  password?: string;
+  profileCompleted: boolean;
 
   createdAt?: Date;
   updatedAt?: Date;

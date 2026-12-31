@@ -18,6 +18,17 @@ export async function verifyProfileLocationCapture({
   fieldErrors?: Record<string, string[]>;
   nextLocationUpdatedAt?: Date;
 }> {
+  const dbUser = await User.findById(userId)
+    .select('isActive profileCompleted')
+    .lean();
+
+  if (dbUser?.isActive === false) {
+    return {
+      allowed: false,
+      error: 'Your account has been suspended and cannot be updated.',
+    };
+  }
+
   if (locationCaptured) {
     return {
       allowed: true,
@@ -25,11 +36,13 @@ export async function verifyProfileLocationCapture({
     };
   }
 
-  const dbUser = await User.findById(userId).select('isActive').lean();
-  const isAlreadyActiveWithLocation =
-    Boolean(dbUser?.isActive) && Boolean(existingLastLocationUpdatedAt);
+  const hasCompletedProfile = Boolean(
+    dbUser?.profileCompleted ?? dbUser?.isActive,
+  );
+  const isAlreadyCompletedWithLocation =
+    hasCompletedProfile && Boolean(existingLastLocationUpdatedAt);
 
-  if (isAlreadyActiveWithLocation && existingLastLocationUpdatedAt) {
+  if (isAlreadyCompletedWithLocation && existingLastLocationUpdatedAt) {
     return {
       allowed: true,
       nextLocationUpdatedAt: existingLastLocationUpdatedAt,

@@ -7,32 +7,11 @@ import RequestTrackingClient, {
 import GenericFallback from '@/components/fallback';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
+import { calculateDistanceKm } from '@/lib/geo';
 import { DonationRequest } from '@/lib/models/donation-request.model';
 import { Donation } from '@/lib/models/donation.model';
+import { Hospital } from '@/lib/models/hospital.model';
 import '@/lib/models/donor.model';
-import '@/lib/models/hospital.model';
-
-function calculateHaversineDistanceKm(
-  coords1: [number, number], // [lng, lat]
-  coords2: [number, number], // [lng, lat]
-): number {
-  const [lon1, lat1] = coords1;
-  const [lon2, lat2] = coords2;
-
-  const R = 6371; // Earth's radius in km
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
-}
 
 async function RequestTrackingContent({
   params,
@@ -42,6 +21,31 @@ async function RequestTrackingContent({
   const { id } = await params;
   const session = await validateRoleAccess('hospital');
   await connectToDatabase();
+
+  const hospital = await Hospital.findById(session.user.id)
+    .select('verificationStatus')
+    .lean();
+
+  if (!hospital || hospital.verificationStatus !== 'verified') {
+    const statusLabel = hospital?.verificationStatus || 'pending';
+    return (
+      <div className="max-w-3xl mx-auto p-8 text-center space-y-3">
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-6 space-y-2">
+          <h1 className="text-lg font-semibold text-amber-600 dark:text-amber-400">
+            Emergency Tracking Restricted
+          </h1>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            Your facility verification status is currently{' '}
+            <span className="font-semibold text-foreground uppercase">
+              {statusLabel}
+            </span>
+            . Request tracking and blood intake tools become available once an
+            administrator approves your facility.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   const query = mongoose.Types.ObjectId.isValid(id)
     ? { $or: [{ _id: new mongoose.Types.ObjectId(id) }, { requestId: id }] }
@@ -103,7 +107,7 @@ async function RequestTrackingContent({
       hospitalCoords &&
       hospitalCoords.length === 2
     ) {
-      const km = calculateHaversineDistanceKm(
+      const km = calculateDistanceKm(
         donorCoords as [number, number],
         hospitalCoords as [number, number],
       );
@@ -115,9 +119,11 @@ async function RequestTrackingContent({
         ? 'Accepted'
         : d.status === 'completed'
           ? 'Completed'
-          : d.status === 'declined'
-            ? 'Declined'
-            : 'Pending';
+          : d.status === 'quarantined'
+            ? 'Quarantined'
+            : d.status === 'declined'
+              ? 'Declined'
+              : 'Pending';
 
     return {
       donationId: d._id ? String(d._id) : d.donationId || '',

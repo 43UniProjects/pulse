@@ -20,7 +20,7 @@ export interface TrackingDetailDonor {
   name: string;
   bloodGroup: string;
   distance: string;
-  status: 'Accepted' | 'Completed' | 'Declined' | 'Pending';
+  status: 'Accepted' | 'Completed' | 'Quarantined' | 'Declined' | 'Pending';
   phone: string;
   verified: boolean;
   units: number;
@@ -42,6 +42,8 @@ const statusBadgeStyles: Record<string, string> = {
     'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30',
   Completed:
     'bg-blue-500/15 text-blue-600 dark:text-blue-400 border border-blue-500/30',
+  Quarantined:
+    'bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30',
   Declined: 'bg-destructive/15 text-destructive border border-destructive/30',
   Pending: 'bg-secondary text-secondary-foreground border border-border',
 };
@@ -354,6 +356,20 @@ export default function RequestTrackingClient({
                         <span className="text-xs text-muted-foreground">
                           Declined by Donor
                         </span>
+                      )}
+
+                      {d.status === 'Quarantined' && (
+                        <div className="text-right">
+                          <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                            Unit Quarantined
+                          </span>
+                          {d.batchNumber && (
+                            <div className="text-[11px] text-muted-foreground font-tabular flex items-center justify-end gap-1 mt-0.5">
+                              <Barcode className="w-3 h-3" />
+                              {d.batchNumber}
+                            </div>
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>

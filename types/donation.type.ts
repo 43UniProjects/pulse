@@ -5,6 +5,7 @@ export const DONATION_STATUS = [
   'accepted',
   'completed',
   'declined',
+  'quarantined',
   'expired',
   'in_transit',
 ] as const;

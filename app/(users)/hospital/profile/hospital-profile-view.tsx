@@ -41,6 +41,21 @@ export default function HospitalProfileView({
     }
   };
 
+  const getSafeWebsiteUrl = (url?: string): string | null => {
+    if (!url) return null;
+    try {
+      const parsed = new URL(url.trim());
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.toString();
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  const safeWebsiteUrl = getSafeWebsiteUrl(hospital.website);
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -141,10 +156,22 @@ export default function HospitalProfileView({
                   <p className="text-xs font-medium text-muted-foreground mb-1">
                     Website
                   </p>
-                  <p className="text-sm font-medium text-primary flex items-center gap-2 hover:underline cursor-pointer">
-                    <Globe className="w-4 h-4 shrink-0" />
-                    {hospital.website}
-                  </p>
+                  {safeWebsiteUrl ? (
+                    <a
+                      href={safeWebsiteUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium text-primary inline-flex items-center gap-2 hover:underline"
+                    >
+                      <Globe className="w-4 h-4 shrink-0" />
+                      {hospital.website}
+                    </a>
+                  ) : (
+                    <p className="text-sm font-medium text-foreground flex items-center gap-2">
+                      <Globe className="w-4 h-4 shrink-0 text-muted-foreground" />
+                      {hospital.website}
+                    </p>
+                  )}
                 </div>
               )}
             </div>

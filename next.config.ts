@@ -13,14 +13,33 @@ const nextConfig: NextConfig = {
   // 3. Image Optimization Security & Best Practices
   images: {
     formats: ['image/avif', 'image/webp'], // Delivers highly compressed modern formats first
-    remotePatterns: [
+    remotePatterns: [],
+  },
+
+  async headers() {
+    return [
       {
-        protocol: 'https',
-        hostname: 'example.com', // Replace with your production asset CDN/domain
-        port: '',
-        pathname: '/**',
+        source: '/(.*)',
+        headers: [
+          {
+            key: 'X-Content-Type-Options',
+            value: 'nosniff',
+          },
+          {
+            key: 'Referrer-Policy',
+            value: 'strict-origin-when-cross-origin',
+          },
+          {
+            key: 'X-Frame-Options',
+            value: 'DENY',
+          },
+          {
+            key: 'Permissions-Policy',
+            value: 'camera=(), microphone=(), geolocation=(self)',
+          },
+        ],
       },
-    ],
+    ];
   },
 
   // 4. Compiler & Bundler Performance
@@ -33,11 +52,12 @@ const nextConfig: NextConfig = {
     cssChunking: true,
 
     // Prevents large third-party modular packages from ballooning build times
-    optimizePackageImports: ['lucide-react', '@headlessui/react'],
+    optimizePackageImports: ['lucide-react', '@base-ui/react'],
   },
 
   // 5. Build Safety & Cleanliness
   poweredByHeader: false, // Security hardening: hides "X-Powered-By: Next.js" response headers
+  allowedDevOrigins: ['127.0.0.1'],
 
   output: 'standalone',
 };

@@ -1,4 +1,7 @@
+import { calculateDistanceKm } from '@/lib/geo';
 import { BLOOD_GROUPS, type BloodGroup } from '@/types/common.type';
+
+export { calculateDistanceKm };
 
 /**
  * 8-way recipient-to-compatible-donor blood compatibility matrix.
@@ -20,8 +23,6 @@ export const BLOOD_COMPATIBILITY: Record<BloodGroup, BloodGroup[]> = {
  */
 export const COOLDOWN_DAYS = 120;
 export const COOLDOWN_MS = COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
-
-const EARTH_RADIUS_KM = 6371;
 
 /**
  * Inverse blood compatibility lookup for donor-facing views.
@@ -68,6 +69,22 @@ export function isDonorPastCooldown(
   }
 
   return parsed.getTime() <= getCooldownCutoffDate(now).getTime();
+}
+
+/**
+ * Calculates whether a donor is clinically eligible based on health verification and the 120-day cooldown rule.
+ */
+export function calculateClinicalEligibility(
+  donor: {
+    isEligible: boolean;
+    lastDonationDate?: Date | string | null;
+  },
+  now: Date = new Date(),
+): boolean {
+  if (!donor.isEligible) {
+    return false;
+  }
+  return isDonorPastCooldown(donor.lastDonationDate, now);
 }
 
 export type DonorDashboardEligibilityReason =
@@ -148,36 +165,6 @@ export function evaluateDonorDashboardEligibility(
     reason: 'eligible',
     nextEligibleDate: null,
   };
-}
-
-function toRadians(degrees: number): number {
-  return (degrees * Math.PI) / 180;
-}
-
-/**
- * Computes spherical great-circle distance in kilometers between two GeoJSON coordinates
- * strictly ordered as `[longitude, latitude]`, rounded to 1 decimal place.
- */
-export function calculateDistanceKm(
-  from: [number, number],
-  to: [number, number],
-): number {
-  const [fromLng, fromLat] = from;
-  const [toLng, toLat] = to;
-
-  const deltaLat = toRadians(toLat - fromLat);
-  const deltaLng = toRadians(toLng - fromLng);
-  const lat1 = toRadians(fromLat);
-  const lat2 = toRadians(toLat);
-
-  const a =
-    Math.sin(deltaLat / 2) ** 2 +
-    Math.cos(lat1) * Math.cos(lat2) * Math.sin(deltaLng / 2) ** 2;
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  const distanceKm = EARTH_RADIUS_KM * c;
-
-  return Math.round(distanceKm * 10) / 10;
 }
 
 export interface EligibleDonorMatchQueryParams {

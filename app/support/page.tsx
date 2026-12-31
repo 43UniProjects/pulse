@@ -95,7 +95,7 @@ export default function SupportPage() {
               </h3>
 
               <div className="grid gap-3">
-                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card hover:border-foreground/30 transition-colors">
+                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card/80">
                   <User className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div>
                     <h4 className="font-medium text-sm text-foreground">
@@ -107,7 +107,7 @@ export default function SupportPage() {
                   </div>
                 </div>
 
-                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card hover:border-foreground/30 transition-colors">
+                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card/80">
                   <Building2 className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div>
                     <h4 className="font-medium text-sm text-foreground">
@@ -119,19 +119,20 @@ export default function SupportPage() {
                   </div>
                 </div>
 
-                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card hover:border-foreground/30 transition-colors">
+                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card/80">
                   <Activity className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div>
                     <h4 className="font-medium text-sm text-foreground">
                       System Status
                     </h4>
                     <p className="text-xs text-muted-foreground mt-1">
-                      WebSocket connectivity and grid availability.
+                      Real-time push alerts, email dispatch, and platform
+                      availability.
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card hover:border-foreground/30 transition-colors">
+                <div className="flex items-start gap-4 p-4 rounded-lg border border-border bg-card/80">
                   <ShieldCheck className="w-5 h-5 text-primary shrink-0 mt-0.5" />
                   <div>
                     <h4 className="font-medium text-sm text-foreground">

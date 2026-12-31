@@ -38,11 +38,11 @@ const DonorSchema = new Schema<IDonorDocument>(
     liveLocationSync: { type: Boolean, default: false },
     lastLocationUpdatedAt: { type: Date, default: null },
     smsAlertsEnabled: { type: Boolean, default: true },
-    emailAlertsEnabled: { type: Boolean, default: false },
+    emailAlertsEnabled: { type: Boolean, default: true },
     history: [
       {
         type: Schema.Types.ObjectId,
-        ref: 'DonationRequest',
+        ref: 'Donation',
       },
     ],
   },

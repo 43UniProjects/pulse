@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import {
   MapPin,
@@ -57,6 +57,8 @@ export default function RequestDetailClient({
     initialResponseStatus,
   );
   const [isPending, startTransition] = useTransition();
+  const inFlightRef = useRef(false);
+  const isRequestOpen = request.status === 'pending';
 
   const urgencyStyles: Record<string, string> = {
     critical:
@@ -68,6 +70,8 @@ export default function RequestDetailClient({
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${request.hospitalCoords.lat},${request.hospitalCoords.lng}`;
 
   const handleAccept = () => {
+    if (inFlightRef.current || !isRequestOpen) return;
+
     if (!isCompatible) {
       toast.error(
         `Your blood group (${donorBloodGroup || 'Unspecified'}) is clinically incompatible with requested blood group (${request.bloodGroup}).`,
@@ -84,29 +88,43 @@ export default function RequestDetailClient({
       return;
     }
 
+    inFlightRef.current = true;
     startTransition(async () => {
-      const res = await acceptDonationRequest(request.requestId || request._id);
-      if (res.success) {
-        setResponseStatus('accepted');
-        toast.success(
-          'Donation request accepted! The hospital has been notified of your response.',
+      try {
+        const res = await acceptDonationRequest(
+          request.requestId || request._id,
         );
-      } else {
-        toast.error(res.error || 'Failed to accept request.');
+        if (res.success) {
+          setResponseStatus('accepted');
+          toast.success(
+            'Donation request accepted! The hospital has been notified of your response.',
+          );
+        } else {
+          toast.error(res.error || 'Failed to accept request.');
+        }
+      } finally {
+        inFlightRef.current = false;
       }
     });
   };
 
   const handleDecline = () => {
+    if (inFlightRef.current || !isRequestOpen) return;
+
+    inFlightRef.current = true;
     startTransition(async () => {
-      const res = await declineDonationRequest(
-        request.requestId || request._id,
-      );
-      if (res.success) {
-        setResponseStatus('declined');
-        toast.info('You have declined this emergency request.');
-      } else {
-        toast.error(res.error || 'Failed to decline request.');
+      try {
+        const res = await declineDonationRequest(
+          request.requestId || request._id,
+        );
+        if (res.success) {
+          setResponseStatus('declined');
+          toast.info('You have declined this emergency request.');
+        } else {
+          toast.error(res.error || 'Failed to decline request.');
+        }
+      } finally {
+        inFlightRef.current = false;
       }
     });
   };
@@ -366,7 +384,7 @@ export default function RequestDetailClient({
           </Link>
 
           <div className="flex items-center gap-3 w-full sm:w-auto">
-            {responseStatus === 'pending' && (
+            {responseStatus === 'pending' && isRequestOpen && (
               <>
                 <button
                   type="button"
@@ -401,6 +419,13 @@ export default function RequestDetailClient({
                   )}
                 </button>
               </>
+            )}
+
+            {responseStatus === 'pending' && !isRequestOpen && (
+              <div className="text-xs text-muted-foreground">
+                This request is no longer accepting new responses (status:{' '}
+                {request.status}).
+              </div>
             )}
 
             {responseStatus === 'accepted' && (

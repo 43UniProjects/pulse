@@ -19,7 +19,6 @@ export interface IDonationRequestDocument
       | 'notes'
       | 'matchedDonorsCount'
       | 'notifiedDonors'
-      | 'fulfilledBy'
       | 'createdAt'
       | 'updatedAt'
     >,
@@ -30,7 +29,6 @@ export interface IDonationRequestDocument
   notes?: string;
   matchedDonorsCount: number;
   notifiedDonors: Types.ObjectId[];
-  fulfilledBy?: Types.ObjectId | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -60,23 +58,23 @@ const DonationRequestSchema = new Schema<IDonationRequestDocument>(
       index: true,
     },
     quantity: { type: Number, required: true },
+    committedUnits: { type: Number, default: 0, min: 0 },
     urgency: {
       type: String,
       enum: REQUEST_URGENCY_LEVEL,
-      default: REQUEST_URGENCY_LEVEL[0],
+      default: 'critical',
       index: true,
     },
     status: {
       type: String,
       enum: REQUEST_STATUS,
-      default: REQUEST_STATUS[0],
+      default: 'pending',
       index: true,
     },
     radiusKm: { type: Number, default: 10 },
     notes: { type: String, trim: true },
     matchedDonorsCount: { type: Number, default: 0 },
     notifiedDonors: [{ type: Schema.Types.ObjectId, ref: 'Donor' }],
-    fulfilledBy: { type: Schema.Types.ObjectId, ref: 'Donor', default: null },
   },
   {
     timestamps: true,

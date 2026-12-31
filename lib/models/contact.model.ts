@@ -1,6 +1,7 @@
 import mongoose, { Schema, Document, Model } from 'mongoose';
 import {
   ContactEntity,
+  CONTACT_DEPARTMENT,
   CONTACT_STATUS,
   CONTACT_TARGET,
 } from '@/types/contact.type';
@@ -29,6 +30,11 @@ const ContactSchema = new Schema<IContactDocument>(
       enum: CONTACT_TARGET,
       required: true,
       index: true,
+    },
+    department: {
+      type: String,
+      enum: CONTACT_DEPARTMENT,
+      required: false,
     },
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, lowercase: true, trim: true },

@@ -1,9 +1,12 @@
 'use server';
 
+import mongoose from 'mongoose';
 import { headers } from 'next/headers';
+import { revalidatePath } from 'next/cache';
 import { auth } from '@/lib/auth/config';
 import { connectToDatabase } from '@/lib/db/connect';
 import { Donor } from '@/lib/models/donor.model';
+import { User } from '@/lib/models/user.model';
 import { locationCoordSchema } from '@/lib/geo';
 import {
   ILocationActionResponse,
@@ -31,16 +34,42 @@ export async function syncDonorLocation(
     headers: await headers(),
   });
 
-  if (!session?.user || session.user.role !== 'donor') {
+  if (!session?.user || !mongoose.Types.ObjectId.isValid(session.user.id)) {
     return {
       success: false,
       error: 'Unauthorized: Donor access required',
     };
   }
 
-  // 3. Persist GeoJSON coordinates into MongoDB
+  // 3. Verify active non-suspended profile and persist GeoJSON coordinates into MongoDB
   try {
     await connectToDatabase();
+
+    const dbUser = await User.findById(session.user.id)
+      .select('isActive role profileCompleted')
+      .lean();
+
+    if (!dbUser || dbUser.role !== 'donor') {
+      return {
+        success: false,
+        error: 'Unauthorized: Donor access required',
+      };
+    }
+
+    const hasCompletedProfile = Boolean(
+      dbUser.profileCompleted ?? dbUser.isActive,
+    );
+
+    if (dbUser.isActive === false || !hasCompletedProfile) {
+      return {
+        success: false,
+        error:
+          dbUser.isActive === false
+            ? 'Account suspended. Location sync is disabled.'
+            : 'Please complete your donor profile before syncing live location.',
+      };
+    }
+
     const { longitude, latitude } = validated.data;
 
     await Donor.findByIdAndUpdate(session.user.id, {
@@ -50,6 +79,9 @@ export async function syncDonorLocation(
       },
       lastLocationUpdatedAt: new Date(),
     });
+
+    revalidatePath('/donor/dashboard');
+    revalidatePath('/donor/requests');
 
     return {
       success: true,

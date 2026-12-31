@@ -3,44 +3,26 @@ import { Suspense } from 'react';
 import mongoose from 'mongoose';
 import RequestDetailClient, {
   SerializedRequestData,
-} from './request-details-form';
+} from '@/app/(users)/donor/requests/[id]/request-details-form';
 import GenericFallback from '@/components/fallback';
 import { validateRoleAccess } from '@/lib/auth/guard';
 import { connectToDatabase } from '@/lib/db/connect';
+import { calculateDistanceKm } from '@/lib/geo';
 import { DonationRequest } from '@/lib/models/donation-request.model';
 import { Donation } from '@/lib/models/donation.model';
 import { Donor } from '@/lib/models/donor.model';
 import '@/lib/models/hospital.model';
-import { BLOOD_COMPATIBILITY } from '@/lib/matching/blood-compatibility';
+import {
+  BLOOD_COMPATIBILITY,
+  calculateClinicalEligibility,
+  normalizeGeoCoordinates,
+} from '@/lib/matching/blood-compatibility';
 import { type BloodGroup } from '@/types/common.type';
-import { calculateClinicalEligibility } from '@/app/(users)/donor/requests/data';
 
 export const metadata: Metadata = {
   title: 'Request Details',
   description: 'View emergency blood request details and donor eligibility.',
 };
-
-function calculateHaversineDistanceKm(
-  coords1: [number, number], // [lng, lat]
-  coords2: [number, number], // [lng, lat]
-): number {
-  const [lon1, lat1] = coords1;
-  const [lon2, lat2] = coords2;
-
-  const R = 6371; // Earth's radius in kilometers
-  const dLat = ((lat2 - lat1) * Math.PI) / 180;
-  const dLon = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos((lat1 * Math.PI) / 180) *
-      Math.cos((lat2 * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
-
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return Math.round(R * c * 10) / 10;
-}
 
 async function RequestPageContent({
   params,
@@ -58,7 +40,7 @@ async function RequestPageContent({
     : { requestId: id };
 
   const rawReq = await DonationRequest.findOne(query)
-    .populate('hospitalId', 'name address hotline location')
+    .populate('hospitalId', 'name address hotline location verificationStatus')
     .lean();
 
   if (!rawReq) {
@@ -71,7 +53,9 @@ async function RequestPageContent({
 
   // 1. Fetch current donor's geospatial coordinates, status & blood group
   const donor = await Donor.findById(session.user.id)
-    .select('location isAvailable isEligible bloodGroup lastDonationDate')
+    .select(
+      'location isAvailable isEligible bloodGroup lastDonationDate radiusPreferenceKm',
+    )
     .lean();
 
   const donorBloodGroup = (donor?.bloodGroup as BloodGroup) || '';
@@ -103,35 +87,45 @@ async function RequestPageContent({
     name?: string;
     address?: string;
     hotline?: string;
+    verificationStatus?: string;
     location?: { coordinates?: [number, number] };
   }
 
   const hospital = rawReq.hospitalId as unknown as PopulatedHospital | null;
-  const hospitalCoords =
-    hospital?.location?.coordinates || rawReq.location?.coordinates;
+  const hospitalCoords = normalizeGeoCoordinates(
+    hospital?.location?.coordinates || rawReq.location?.coordinates,
+  );
+  const hospitalLng = hospitalCoords[0];
+  const hospitalLat = hospitalCoords[1];
 
-  let hospitalLat = 6.9271;
-  let hospitalLng = 79.8612;
+  const donorCoords = normalizeGeoCoordinates(donor?.location?.coordinates);
+  const distanceKm = calculateDistanceKm(donorCoords, hospitalCoords);
+  const computedDistance = `${distanceKm} km`;
 
-  if (hospitalCoords && hospitalCoords.length === 2) {
-    hospitalLng = hospitalCoords[0];
-    hospitalLat = hospitalCoords[1];
-  }
+  // 4. Authorize donor access to this request (responded, notified, or eligible nearby pending request)
+  const wasNotified = Array.isArray(rawReq.notifiedDonors)
+    ? rawReq.notifiedDonors.some(
+        (notifiedId) => notifiedId.toString() === session.user.id,
+      )
+    : false;
+  const maxAllowedRadius = Math.min(
+    rawReq.radiusKm ?? 10,
+    donor?.radiusPreferenceKm ?? 10,
+  );
+  const isAuthorizedForView =
+    Boolean(userDonation) ||
+    wasNotified ||
+    (rawReq.status === 'pending' &&
+      hospital?.verificationStatus === 'verified' &&
+      isCompatible &&
+      distanceKm <= maxAllowedRadius);
 
-  // 4. Calculate real-time Haversine proximity
-  let computedDistance = 'Nearby';
-  const donorCoords = donor?.location?.coordinates;
-  if (
-    donorCoords &&
-    donorCoords.length === 2 &&
-    hospitalCoords &&
-    hospitalCoords.length === 2
-  ) {
-    const km = calculateHaversineDistanceKm(
-      donorCoords as [number, number],
-      hospitalCoords as [number, number],
+  if (!isAuthorizedForView) {
+    return (
+      <div className="p-8 max-w-4xl mx-auto font-sans text-center text-muted-foreground">
+        Emergency blood request not found or is not available for your account.
+      </div>
     );
-    computedDistance = `${km} km`;
   }
 
   // 5. Serialize request data cleanly for client component boundary

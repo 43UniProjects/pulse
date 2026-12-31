@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { USER_ROLE } from '@/types/user.type';
+import { ACCOUNT_TYPE } from '@/app/(auth)/register/types';
 
 export const passwordSchema = z
   .string()
@@ -16,7 +16,7 @@ export const usernameSchema = z
 
 export const registerSchema = z
   .object({
-    role: z.enum(USER_ROLE, {
+    role: z.enum(ACCOUNT_TYPE, {
       error: 'Invalid account type selected',
     }),
     username: usernameSchema,

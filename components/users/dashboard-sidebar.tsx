@@ -68,7 +68,7 @@ function SidebarContent({
         </span>
         {isDeactivated && (
           <span className="text-[10px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full font-mono font-medium">
-            Inactive
+            Setup Required
           </span>
         )}
       </div>
@@ -89,7 +89,7 @@ function SidebarContent({
                 if (isLocked) {
                   e.preventDefault();
                   toast.error(
-                    'Account deactivated. Please complete and save your profile details to activate your account.',
+                    'Profile setup required. Please complete and save your profile details to continue.',
                   );
                   return;
                 }

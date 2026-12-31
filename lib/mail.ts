@@ -1,6 +1,7 @@
 import nodemailer from 'nodemailer';
 import fs from 'fs';
 import path from 'path';
+import { escapeHtml } from '@/lib/utils';
 
 const port = Number(process.env.SMTP_PORT) || 465;
 
@@ -33,6 +34,9 @@ export async function sendVerificationEmail({
   } catch (err) {
     console.error('[Auth] Failed to read logo file for email:', err);
   }
+
+  const safeName = escapeHtml(name);
+  const safeUrl = escapeHtml(url);
 
   const mailOptions = {
     from:
@@ -76,7 +80,7 @@ export async function sendVerificationEmail({
                 <tr>
                   <td style="padding-bottom: 24px;">
                     <p style="margin: 0 0 16px 0; color: #e4e4e7; font-size: 15px; line-height: 1.5;">
-                      Hello <strong>${name}</strong>,
+                      Hello <strong>${safeName}</strong>,
                     </p>
                     <p style="margin: 0; color: #a1a1aa; font-size: 14px; line-height: 1.6;">
                       Thank you for registering on Pulse. Click the link below to verify your email address and activate your account.
@@ -85,7 +89,7 @@ export async function sendVerificationEmail({
                 </tr>
                 <tr>
                   <td align="center" style="padding-bottom: 28px;">
-                    <a href="${url}" style="display: inline-block; background-color: #dc2626; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 28px; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);">
+                    <a href="${safeUrl}" style="display: inline-block; background-color: #dc2626; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 28px; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);">
                       Verify Account
                     </a>
                   </td>
@@ -96,7 +100,7 @@ export async function sendVerificationEmail({
                       If the button doesn&apos;t work, copy and paste this link into your browser:
                     </p>
                     <p style="margin: 0; word-break: break-all;">
-                      <a href="${url}" style="color: #dc2626; font-size: 12px; text-decoration: underline;">${url}</a>
+                      <a href="${safeUrl}" style="color: #dc2626; font-size: 12px; text-decoration: underline;">${safeUrl}</a>
                     </p>
                   </td>
                 </tr>
@@ -151,6 +155,12 @@ export async function sendDonationThankYouEmail({
     process.env.SMTP_FROM_EMAIL ||
     `"Pulse Network" <${process.env.SMTP_USER || 'no-reply@pulse.lk'}>`;
 
+  const safeName = escapeHtml(name);
+  const safeHospitalName = escapeHtml(hospitalName);
+  const safeBloodGroup = escapeHtml(bloodGroup);
+  const safeDonationDate = escapeHtml(donationDate);
+  const safeNextEligibleDate = escapeHtml(nextEligibleDate);
+
   const mailOptions = {
     from: fromEmail,
     to,
@@ -196,21 +206,21 @@ export async function sendDonationThankYouEmail({
                 <tr>
                   <td style="padding-bottom: 24px; border-top: 1px solid #27272a; padding-top: 24px;">
                     <p style="margin: 0 0 16px 0; color: #e4e4e7; font-size: 15px; line-height: 1.6;">
-                      Dear <strong>${name}</strong>,
+                      Dear <strong>${safeName}</strong>,
                     </p>
                     <p style="margin: 0 0 20px 0; color: #a1a1aa; font-size: 14px; line-height: 1.6;">
-                      On behalf of <strong>${hospitalName}</strong> and the Pulse Network, we extend our deepest gratitude for your blood donation. Your selfless act provides an immediate, life-saving lifeline to patients in emergency care.
+                      On behalf of <strong>${safeHospitalName}</strong> and the Pulse Network, we extend our deepest gratitude for your blood donation. Your selfless act provides an immediate, life-saving lifeline to patients in emergency care.
                     </p>
                     
                     <!-- Clinical Summary Table -->
                     <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #27272a/40; border: 1px solid #3f3f46; border-radius: 8px; margin-bottom: 24px;">
                       <tr>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #a1a1aa; font-size: 13px;">Facility</td>
-                        <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #ffffff; font-size: 13px; font-weight: 600; text-align: right;">${hospitalName}</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #ffffff; font-size: 13px; font-weight: 600; text-align: right;">${safeHospitalName}</td>
                       </tr>
                       <tr>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #a1a1aa; font-size: 13px;">Blood Group Donated</td>
-                        <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #ef4444; font-size: 13px; font-weight: 700; text-align: right;">${bloodGroup}</td>
+                        <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #ef4444; font-size: 13px; font-weight: 700; text-align: right;">${safeBloodGroup}</td>
                       </tr>
                       <tr>
                         <td style="padding: 12px 16px; border-bottom: 1px solid #3f3f46; color: #a1a1aa; font-size: 13px;">Units Collected</td>
@@ -218,7 +228,7 @@ export async function sendDonationThankYouEmail({
                       </tr>
                       <tr>
                         <td style="padding: 12px 16px; color: #a1a1aa; font-size: 13px;">Donation Date</td>
-                        <td style="padding: 12px 16px; color: #ffffff; font-size: 13px; font-weight: 600; text-align: right;">${donationDate}</td>
+                        <td style="padding: 12px 16px; color: #ffffff; font-size: 13px; font-weight: 600; text-align: right;">${safeDonationDate}</td>
                       </tr>
                     </table>
 
@@ -231,7 +241,7 @@ export async function sendDonationThankYouEmail({
                         To allow full physiological recovery of your red blood cells and iron reserves, our system has placed a 120-day medical hold on your donor profile.
                       </p>
                       <p style="margin: 10px 0 0 0; color: #ffffff; font-size: 14px; font-weight: 600;">
-                        Next Eligible Donation Date: <span style="color: #60a5fa;">${nextEligibleDate}</span>
+                        Next Eligible Donation Date: <span style="color: #60a5fa;">${safeNextEligibleDate}</span>
                       </p>
                     </div>
 
